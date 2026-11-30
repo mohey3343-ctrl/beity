@@ -81,7 +81,7 @@ console.log('بيتي — اختبارات\n');
 await test('الصفحة بتفتح والقيم الافتراضية سليمة', async page => {
   assert.equal(await page.title(), 'بيتي — ميزانية البيت');
   const s = await ev(page, () => ({ wallets: S.wallets.length, cats: S.cats.length, cycle: S.settings.cycleDay }));
-  assert.deepEqual(s, { wallets: 1, cats: 12, cycle: 1 });
+  assert.deepEqual(s, { wallets: 1, cats: 13, cycle: 1 });
 });
 
 await test('التحقق من الأرقام: بيرفض الحروف والسالب ويقبل الأرقام العربي', async page => {
@@ -464,7 +464,7 @@ await test('جرد الفلوس وطلع فرق، وبعدين افتكرت ال
   const count = async amt => { await ev(page, () => cashCount()); await fill(page, 'amount', amt); await submit(page); };
   await ev(page, () => { S.cashCounts.push({ id: 'c0', ts: Date.parse('2026-10-08T10:00:00'), date: '2026-10-08', amount: 1000, total: 1000 }); save(); });
   await count(800);                                        // ناقص 200 → "فرق جرد الفلوس" 200
-  assert.deepEqual(await ev(page, () => [S.tx.length, S.tx[0].amount, /^فرق جرد/.test(S.tx[0].note)]), [1, 200, true]);
+  assert.deepEqual(await ev(page, () => [S.tx.length, S.tx[0].amount, S.tx[0].cashDiff === '-']), [1, 200, true]);
   assert.equal(await bal(), 800);
   // 1) من شاشة التسجيل: العلامة بتحطه قبل الجرد وتخصمه من الفرق
   await ev(page, () => quickAdd());
@@ -475,9 +475,9 @@ await test('جرد الفلوس وطلع فرق، وبعدين افتكرت ال
   await ev(page, () => quickAdd());
   await fill(page, 'amount', 80); await submit(page);
   assert.equal(await bal(), 720);
-  await ev(page, () => ACT.delTx({ id: S.tx.find(t => /^فرق جرد/.test(t.note)).id }));
+  await ev(page, () => ACT.delTx({ id: S.tx.find(t => t.cashDiff).id }));
   assert.equal(await bal(), 800);
-  assert.equal(await ev(page, () => S.tx.some(t => /^فرق جرد/.test(t.note))), false);
+  assert.equal(await ev(page, () => S.tx.some(t => t.cashDiff)), false);
   // 3) اتسجّل بعد الجرد من غير العلامة: تتصلّح من شاشة التعديل
   await ev(page, () => quickAdd());
   await fill(page, 'amount', 50); await submit(page);
@@ -616,20 +616,39 @@ await test('أصناف متسجلة مرتين باسمين ("ارز ابيض" �
   assert.equal(await ev(page, () => S.items.filter(i => /ابيض/.test(i.name)).length), 1);
 });
 
-await test('جرد الفلوس: الزيادة زي النقص — بيسأل ويسجّلها "فرق جرد"، والرصيد بيتظبط في الحالتين حتى لو قلت لأ', async page => {
-  const count = async (amt, accept) => {
-    page.removeAllListeners('dialog'); page.on('dialog', d => accept ? d.accept() : d.dismiss());
-    await ev(page, () => cashCount()); await fill(page, 'amount', amt); await submit(page);
-  };
+await test('فرق خزنة: أي فرق في جرد الفلوس بيتسجّل لوحده (عجز = مصروف، زيادة = دخل) من غير ما يسأل، والرصيد زي ما عدّيته', async page => {
+  let asked = 0; page.removeAllListeners('dialog'); page.on('dialog', d => { asked++; d.accept(); });
+  const count = async amt => { await ev(page, () => cashCount()); await fill(page, 'amount', amt); await submit(page); };
   await ev(page, () => { S.cashCounts.push({ id: 'c0', ts: Date.parse('2026-10-08T10:00:00'), date: '2026-10-08', amount: 1000, total: 1000 }); save(); });
-  await count(1219, true);
-  assert.deepEqual(await ev(page, () => S.tx.map(t => [t.type, t.amount, t.note])), [['inc', 219, 'فرق جرد الفلوس — فلوس زيادة']]);
-  assert.equal(await ev(page, () => Math.round(cashBalance().value)), 1219);
-  assert.match(await page.textContent('#toast'), /219 ج فرق زيادة/);
-  await count(1000, false);                                    // ناقص 219 وقال لأ: مفيش حركة بس الرصيد اتظبط
-  assert.equal(await ev(page, () => S.tx.length), 1);
+  await count(1219);
+  await count(1000);
+  assert.equal(asked, 0);
+  assert.deepEqual(await ev(page, () => S.tx.map(t => [t.type, t.cat, t.cashDiff, t.amount, t.note])),
+    [['inc', 'cashdiff', '+', 219, 'فرق خزنة — زيادة'], ['exp', 'cashdiff', '-', 219, 'فرق خزنة — عجز']]);
   assert.equal(await ev(page, () => Math.round(cashBalance().value)), 1000);
-  assert.match(await page.textContent('#toast'), /الناقصين ما اتسجلوش/);
+  assert.match(await page.textContent('#toast'), /عجز 219 ج — اتسجّل على "فرق خزنة"/);
+  assert.equal(await ev(page, () => catOf('cashdiff').name), 'فرق خزنة');
+});
+
+await test('فرق خزنة للقديم: "فرق جرد الفلوس" اللي على متنوع بيتنقل، والجرد القديم اللي فرقه ما اتسجلش بيتسجّل (مرة واحدة، ومن غير ما الرصيد يتغيّر)', async page => {
+  const r = await ev(page, () => {
+    const D = s => Date.parse(s);
+    S.cashCounts.push({ id: 'k1', ts: D('2026-10-01T10:00:00'), date: '2026-10-01', amount: 1000, total: 1000 },
+      { id: 'k2', ts: D('2026-10-03T10:00:00'), date: '2026-10-03', amount: 700, total: 700 },     // 1000 − 100 مصروف = 900 → عجز 200 متسجل قبل كده على متنوع
+      { id: 'k3', ts: D('2026-10-05T10:00:00'), date: '2026-10-05', amount: 919, total: 919 },     // 700 → 919: زيادة 219 ما اتسجلتش
+      { id: 'k4', ts: D('2026-10-07T10:00:00'), date: '2026-10-07', amount: 869, total: 869 });    // 919 − 50 = 869: مظبوط
+    S.tx.push({ id: 'e1', ts: D('2026-10-02T10:00:00'), type: 'exp', cat: 'food', amount: 100, date: '2026-10-02' },
+      { id: 'old', ts: D('2026-10-03T10:00:00') - 9, type: 'exp', cat: 'other', amount: 200, date: '2026-10-03', note: 'فرق جرد الفلوس — مصاريف ما اتسجلتش' },
+      { id: 'e2', ts: D('2026-10-06T10:00:00'), type: 'exp', cat: 'food', amount: 50, date: '2026-10-06' });
+    const before = Math.round(cashBalance().value);
+    const n = cashDiffFix(), n2 = cashDiffFix();
+    return { n, n2, before, after: Math.round(cashBalance().value), cd: S.tx.filter(t => t.cashDiff).map(t => [t.id, t.type, t.cat, t.amount, t.note]) };
+  });
+  assert.deepEqual([r.n, r.n2, r.before, r.after], [2, 0, 869, 869]);
+  assert.deepEqual(r.cd, [['old', 'exp', 'cashdiff', 200, 'فرق خزنة — عجز'], ['cd_k3', 'inc', 'cashdiff', 219, 'فرق خزنة — زيادة']]);
+  // اللي اتمسح بإيدك ما يرجعش
+  await ev(page, () => { save(); ACT.delTx({ id: 'cd_k3' }); });
+  assert.equal(await ev(page, () => [cashDiffFix(), !!byId(S.tx, 'cd_k3')].join()), '0,false');
 });
 
 await test('هدف لسه ما بدأش: مش بيتخصم من خطة الشهر لحد شهر البداية', async page => {

@@ -712,7 +712,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-11-27 · 12:00';
+const APP_VER = '2026-11-30 · 16:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -730,6 +730,7 @@ const DEFAULT_CATS = [
   {id:'gifts',    name:'هدايا ومناسبات',     icon:'🎁'},
   {id:'fix',      name:'صيانة البيت',        icon:'🔧'},
   {id:'other',    name:'متنوع',              icon:'🧾'},
+  {id:'cashdiff', name:'فرق خزنة',           icon:'⚖️'},
 ];
 
 /* أصناف شائعة في البيت المصري — بتتضاف فاضية وانت بتكمّل الاستهلاك والأسعار
@@ -876,6 +877,7 @@ function migrate(o){
   if(!Array.isArray(o.cats) || !o.cats.length) o.cats = f.cats;
   if(!Array.isArray(o.wallets) || !o.wallets.length) o.wallets = [{id:'w_main', name:'كاش', icon:'💵'}];
   if(!o.cats.some(c => c.id === 'house')) o.cats.splice(1, 0, Object.assign({}, DEFAULT_CATS[1]));
+  if(!o.cats.some(c => c.id === 'cashdiff')) o.cats.push({id:'cashdiff', name:'فرق خزنة', icon:'⚖️'});
   // الأصناف القديمة كان ليها "وحدة" نص حر — نحوّلها لمقياس أساسي + عبوة
   (o.items || []).forEach(it => {
     if(it.base) return;
@@ -897,10 +899,40 @@ function migrate(o){
   return o;
 }
 let S;
+/* ===== فرق خزنة =====
+   أي فرق في جرد الفلوس بيتسجّل لوحده على "فرق خزنة": عجز (مصروف) أو زيادة (دخل)، قبل الجرد على طول — فالرصيد ما بيتغيرش، بس التقرير والخطة بيبقوا مظبوطين.
+   وبيعدّل القديم: "فرق جرد الفلوس" اللي كان على متنوع بيتنقل، والجرد القديم اللي فرقه ما اتسجلش بيتسجّله (id ثابت cd_ + الجرد عشان الأجهزة ما تكررهوش). */
+const CD_NOTE = {'-':'فرق خزنة — عجز', '+':'فرق خزنة — زيادة'};
+function cdTx(c, wid, diff){
+  const neg = diff < 0;
+  return {id:'cd_' + c.id, ts:c.ts - 3, date:c.date, walletId:wid, type:neg ? 'exp' : 'inc', cat:'cashdiff', cashDiff:neg ? '-' : '+', amount:Math.round(Math.abs(diff)), note:CD_NOTE[neg ? '-' : '+']};
+}
+function cashDiffFix(){
+  let ch = 0;
+  S.tx.forEach(t => {
+    if(!t.cashDiff && /^فرق جرد الفلوس/.test(t.note || '') && (t.type === 'exp' || t.type === 'inc')){
+      t.cashDiff = t.type === 'exp' ? '-' : '+'; t.cat = 'cashdiff'; t.note = CD_NOTE[t.cashDiff]; ch++;
+    }
+  });
+  const dead = new Set((S.tomb || []).map(x => String(x).split('|')[0]));
+  S.wallets.forEach(w => {
+    const cs = (S.cashCounts || []).filter(c => cwid(c) === w.id).sort((a, b) => evKey(a) < evKey(b) ? -1 : 1);
+    for(let i = 1; i < cs.length; i++){
+      const p = cs[i - 1], c = cs[i];
+      if(p.total == null || dead.has('cd_' + c.id) || byId(S.tx, 'cd_' + c.id)) continue;   // الجرد القديم (من غير المحجوز) مش مضمون نقارن بيه
+      const pk = evKey(p), ck = evKey(c);
+      if(S.tx.some(t => t.cashDiff && walletOf(t) === w.id && t.date === c.date && t.ts < c.ts && c.ts - t.ts < 60000)) continue;
+      const val = p.amount + sum(S.tx.filter(t => { const k = evKey(t); return k > pk && k < ck; }), t => walletFlow(t, w.id));
+      const diff = c.amount - val;
+      if(Math.abs(diff) > 1){ S.tx.push(cdTx(c, w.id, diff)); ch++; }
+    }
+  });
+  return ch;
+}
 function load(){
   try{
     const raw = localStorage.getItem(KEY);
-    if(raw){ S = migrate(JSON.parse(raw)); syncEvents(); LASTJ = null; stampChanges(); return; }
+    if(raw){ S = migrate(JSON.parse(raw)); syncEvents(); LASTJ = null; stampChanges(); if(cashDiffFix()) persist(); return; }
   }catch(e){}
   S = fresh(); LASTJ = null; stampChanges();
 }
@@ -1855,7 +1887,7 @@ const SP_GROUPS = [
   {k:'care', name:'العناية الشخصية', icon:'🧴', re:/عناية|شخصي|تجميل|حلاق/},
 ];
 function spCats(){
-  const used = new Set(['house']), out = {};
+  const used = new Set(['house', 'cashdiff']), out = {};
   SP_GROUPS.forEach(g => { out[g.k] = S.cats.filter(c => !used.has(c.id) && ((g.ids || []).includes(c.id) || g.re.test(c.name))).map(c => c.id); out[g.k].forEach(id => used.add(id)); });
   out.rest = S.cats.filter(c => !used.has(c.id)).map(c => c.id);
   return out;
@@ -1866,7 +1898,8 @@ function simplePlan(o){
   const spent = ids => sum(o.T.filter(t => t.type === 'exp' && ids.includes(t.cat || 'other')), t => t.amount);
   // الشهر الجاري: متوسطك أو اللي اتصرف لو أكتر · شهر فات: اللي اتصرف · شهر جاي: المتوسط
   const est = ids => { const sp = spent(ids), av = ids.length ? catMonthlyAvg(ids) : 0; return {sp, av, v:future ? av : cur ? Math.max(av, sp) : sp}; };
-  const R = {income:o.income, got:o.incReceived, fixed:[], once:[], flex:[]};
+  const cdIn = sum(o.T.filter(t => t.type === 'inc' && t.cashDiff), t => t.amount), cdOut = sum(o.T.filter(t => t.type === 'exp' && t.cashDiff), t => t.amount);
+  const R = {income:o.income - cdIn, got:o.incReceived - cdIn, fixed:[], once:[], flex:[]};
   // الصدقة: نسبة من المرتب (أو اللي اتصرف لو أكتر)
   const ch = est(C.charity), chPlan = Math.round(o.income * charityPct() / 100);
   R.fixed.push({k:'charity', icon:'🤲', name:`الصدقة ${fmtQ(charityPct())}%`, v:future ? chPlan : Math.max(chPlan, ch.sp), sub:ch.sp > 0.5 ? `اتصرف ${fmt(ch.sp)} من ${fmt(chPlan)}` : ''});
@@ -1899,6 +1932,7 @@ function simplePlan(o){
   const dueNames = o.T.filter(t => t.type === 'bill' && t.dueId).map(t => byId(S.dues || [], t.dueId)).filter(Boolean).map(d => esc(dueName(d)));
   if(duesPaid + debtOld > 0.5) R.once.push({k:'old', icon:'🧾', name:'سداد مديونية قديمة', v:duesPaid + debtOld, sub:[...dueNames, ...oldN].join(' · ') + (resOut > 0.5 ? ` — منها ${fmt(resOut)} من فلوس كانت متشالة قبل كده` : '')});
   if(o.lent > 0.5) R.once.push({k:'lend', icon:'🤝', name:'سلّفت حد', v:o.lent});
+  if(Math.abs(cdOut - cdIn) > 0.5) R.once.push({k:'cashdiff', icon:'⚖️', name:'فرق خزنة', v:cdOut - cdIn, sub:[cdOut > 0.5 ? `عجز ${fmt(cdOut)}` : '', cdIn > 0.5 ? `زيادة ${fmt(cdIn)}` : ''].filter(Boolean).join(' · ')});
   const sv = Math.max(0, o.saved);
   if(sv > 0.5) R.once.push({k:'save', icon:'🚗', name:'التحويش', v:sv});
   R.afterOnce = R.avail - sum(R.once, x => x.v);
@@ -1920,7 +1954,7 @@ function spNames(ids, o){
 }
 function simplePlanHtml(o){
   const R = simplePlan(o), cur = o.isCurrent, future = o.r.start > todayS();
-  const line = (x, sign) => `<div class="sp-line"><span>${x.icon} ${x.name}${x.sub ? `<small>${x.sub}</small>` : ''}</span><b class="num">${sign}${fmt(x.v)}</b></div>`;
+  const line = (x, sign) => `<div class="sp-line"><span>${x.icon} ${x.name}${x.sub ? `<small>${x.sub}</small>` : ''}</span><b class="num ${x.v < 0 ? 'pos' : ''}">${x.v < 0 ? '+ ' : sign}${fmt(Math.abs(x.v))}</b></div>`;
   const tot = (lbl, v, cls) => `<div class="sp-tot ${cls || ''}"><span>${lbl}</span><b class="num ${v < 0 ? 'neg' : 'pos'}">${fmt(v)}</b></div>`;
   return `<div class="card" data-l="simplePlan"><h3>خطة الشهر <button class="btn sm ghost" data-act="charityPct">الصدقة ${fmtQ(charityPct())}%</button></h3>
     <div class="sp-line sp-inc"><span>💰 المرتب${R.got < R.income - 0.5 ? `<small>نزل ${fmt(R.got)} — والباقي ${fmt(R.income - R.got)} لسه جاي</small>` : ''}</span><b class="num pos">${fmt(R.income)}</b></div>
@@ -2016,6 +2050,7 @@ function alertsHtml(o){
 function txInfo(t){
   if(t.type === 'xfer'){ const a = byId(S.wallets, t.from), b = byId(S.wallets, t.to); return {ic:'⇄', title:`تحويل: ${a ? a.name : '—'} ← ${b ? b.name : '—'}`}; }
   if(t.type === 'inc' && t.recvId){ const rv = byId(S.recvs || [], t.recvId); return {ic:'🤝', title:'رجعلي من: ' + (rv ? rv.name : (t.note || '—'))}; }
+  if(t.cashDiff) return {ic:'⚖️', title:CD_NOTE[t.cashDiff]};
   if(t.type === 'inc'){ const i = byId(S.incomes, t.incomeId); return {ic:'💰', title:i ? i.name : 'دخل إضافي'}; }
   if(t.type === 'lend'){ const rv = byId(S.recvs || [], t.recvId); return {ic:'🤝', title:'سلّفت: ' + (rv ? rv.name : (t.note || '—'))}; }
   if(t.type === 'bill'){ const b = byId(S.bills, t.billId), du = byId(S.dues || [], t.dueId); return {ic:'📋', title:'التزام: ' + (b ? b.name : du ? du.name : (t.note || '—'))}; }
@@ -2914,7 +2949,7 @@ function insights(p){
     else if(!o.isCurrent || el >= 20) out.push(['warn', '🐢', `اللي راح للتحويش وسداد الديون <b class="num">${Math.round(rate * 100)}%</b> بس من الدخل. حاول توصّله لـ 20%.`]);
   }
   // ٦) فلوس طلعت في الجرد ومتسجلتش
-  const diffT = o.T.filter(t => t.type === 'exp' && /فرق جرد/.test(t.note || ''));
+  const diffT = o.T.filter(t => t.type === 'exp' && (t.cashDiff === '-' || /فرق جرد/.test(t.note || '')));
   if(diffT.length) out.push(['warn', '🕳️', `فيه <b class="num">${fmt(sum(diffT, t => t.amount))}</b> ج طلعوا في جرد الفلوس من غير ما يتسجلوا. سجّل أول بأول عشان تعرف الفلوس بتروح فين.`]);
   // ٧) أيام من غير تسجيل
   const daysWith = new Set(o.T.filter(t => t.type === 'exp').map(t => t.date));
@@ -3114,11 +3149,12 @@ PAGES.report = function(){
    والمناسبات والهدايا، والتحويش والحجز والسلف. والمتوسط = إجمالي الشهور اللي خلصت ÷ عددها. */
 function monthSpend(p){
   const r = periodRange(p), T = txBetween(r.start, r.end), ev = new Set(spCats().events);
-  const E = T.filter(t => t.type === 'exp' && !t.dueId && !ev.has(t.cat || 'other'));
+  const E = T.filter(t => t.type === 'exp' && !t.dueId && !t.cashDiff && !ev.has(t.cat || 'other'));
   const bills = sum(T.filter(t => t.type === 'bill' && !t.dueId), t => t.amount);
   const house = sum(E.filter(t => t.cat === 'house'), t => t.amount), rest = sum(E.filter(t => t.cat !== 'house'), t => t.amount);
   const skipped = {debt:sum(T.filter(t => t.type === 'debt'), t => t.amount), dues:sum(T.filter(t => t.type === 'bill' && t.dueId), t => t.amount),
-    events:sum(T.filter(t => t.type === 'exp' && (t.dueId || ev.has(t.cat || 'other'))), t => t.amount)};
+    events:sum(T.filter(t => t.type === 'exp' && !t.cashDiff && (t.dueId || ev.has(t.cat || 'other'))), t => t.amount),
+    cash:sum(T.filter(t => t.cashDiff === '-'), t => t.amount) - sum(T.filter(t => t.cashDiff === '+'), t => t.amount)};
   return {p, r, bills, house, rest, total:bills + house + rest, skipped, any:T.length > 0};
 }
 function monthlySpendRows(){
@@ -3139,7 +3175,7 @@ function monthlySpendHtml(){
     <div style="overflow-x:auto; margin-top:10px"><table class="tbl ms-tbl"><tr><th>الشهر</th><th>فواتير</th><th>استوك</th><th>باقي المصاريف</th><th>الإجمالي</th></tr>
       ${L.map(row).join('')}
       <tr class="ms-avg"><td><b>المتوسط</b></td><td class="num">${fmt(avg('bills'))}</td><td class="num">${fmt(avg('house'))}</td><td class="num">${fmt(avg('rest'))}</td><td class="num"><b>${fmt(avg('total'))}</b></td></tr></table></div>
-    <div class="muted" style="margin-top:8px; line-height:1.8">من غير: أقساط الديون <span class="num">${fmt(sk('debt'))}</span> · مواعيد السداد والديون القديمة <span class="num">${fmt(sk('dues'))}</span> · المناسبات والهدايا <span class="num">${fmt(sk('events'))}</span> (إجمالي كل الشهور اللي فوق). والتحويش والحجز والسلف مش مصروف أصلًا.${L.some(m => m.current) && done.length ? ' الشهر الحالي ظاهر بس مش داخل في المتوسط لحد ما يخلص.' : ''}</div></div>`;
+    <div class="muted" style="margin-top:8px; line-height:1.8">من غير: أقساط الديون <span class="num">${fmt(sk('debt'))}</span> · مواعيد السداد والديون القديمة <span class="num">${fmt(sk('dues'))}</span> · المناسبات والهدايا <span class="num">${fmt(sk('events'))}</span>${Math.abs(sk('cash')) > 0.5 ? ` · فرق خزنة (صافي ${sk('cash') > 0 ? 'عجز' : 'زيادة'}) <span class="num">${fmt(Math.abs(sk('cash')))}</span>` : ''} (إجمالي كل الشهور اللي فوق). والتحويش والحجز والسلف مش مصروف أصلًا.${L.some(m => m.current) && done.length ? ' الشهر الحالي ظاهر بس مش داخل في المتوسط لحد ما يخلص.' : ''}</div></div>`;
 }
 /* ▲ / ▼ نسبة التغيير — upBad: الزيادة وحشة (مصروف) ولا كويسة (تحويش) */
 function deltaTag(cur, prev, upBad){
@@ -4446,7 +4482,7 @@ function dayCount(date, wid){
   return (S.cashCounts || []).filter(c => c.date === date && cwid(c) === wid).sort((a, b) => evKey(a) < evKey(b) ? -1 : 1).pop() || null;
 }
 /* "فرق جرد الفلوس" اللي اتسجل مع الجرد ده (لو لسه موجود) */
-const countDiff = c => S.tx.find(t => t.type === 'exp' && /^فرق جرد الفلوس/.test(t.note || '') && t.date === c.date && walletOf(t) === cwid(c) && t.ts < c.ts && c.ts - t.ts < 60000) || null;
+const countDiff = c => S.tx.find(t => t.type === 'exp' && (t.cashDiff === '-' || /^فرق جرد الفلوس/.test(t.note || '')) && t.date === c.date && walletOf(t) === cwid(c) && t.ts < c.ts && c.ts - t.ts < 60000) || null;
 const isPreCount = t => { const c = dayCount(t.date, walletOf(t)); return !!c && evKey(t) < evKey(c); };
 /* يحط الحركة قبل الجرد (أو يرجّعها بعده). fromDiff: يخصم مبلغها من "فرق الجرد" عشان ما يتحسبش مرتين في المصاريف */
 function setPreCount(t, on, fromDiff){
@@ -4490,22 +4526,17 @@ function cashCount(){
     // فما نقارنش بيه ولا نسجّل "مصاريف ما اتسجلتش" — الجرد الجديد بيظبط الرصيد وخلاص
     const trusted = e => e.x.known && e.x.last && e.x.last.total != null;
     const ts = Date.now(), short = entries.filter(e => trusted(e) && e.x.value - e.amount > 1), over = entries.filter(e => trusted(e) && e.amount - e.x.value > 1);
-    const shortSum = sum(short, e => e.x.value - e.amount);
-    if(short.length && confirm(`فيه ${fmt(shortSum)} ج أقل من المتسجل — غالبًا مصاريف ما اتسجلتش.\nأسجّلهم كمصروف "متنوع" عشان الحسابات تتظبط؟`))
-      short.forEach((e, i) => S.tx.push({id:uid(), ts:ts + i, type:'exp', cat:'other', amount:Math.round(e.x.value - e.amount), note:'فرق جرد الفلوس — مصاريف ما اتسجلتش', date:todayS(), walletId:e.x.w.id}));
-    // الزيادة زي النقص: بتتسجل (كدخل "فرق جرد") عشان التقرير والخطة يبقوا مظبوطين — والرصيد نفسه الجرد بيظبطه في الحالتين
-    const overSum = sum(over, e => e.amount - e.x.value);
-    let overDone = false;
-    if(over.length && confirm(`معاك ${fmt(overSum)} ج زيادة عن المتسجل — غالبًا مصروف اتسجّل مرتين أو أكبر من الحقيقة، أو فلوس دخلت ما اتسجلتش.\nأسجّلهم كـ"فرق جرد — فلوس زيادة" عشان الحسابات تتظبط؟`)){
-      over.forEach((e, i) => S.tx.push({id:uid(), ts:ts + 5 + i, type:'inc', amount:Math.round(e.amount - e.x.value), note:'فرق جرد الفلوس — فلوس زيادة', date:todayS(), walletId:e.x.w.id}));
-      overDone = true;
-    }
+    const shortSum = sum(short, e => e.x.value - e.amount), overSum = sum(over, e => e.amount - e.x.value);
     S.cashCounts = S.cashCounts || [];
-    entries.forEach((e, i) => S.cashCounts.push({id:uid(), ts:ts + 10 + i, date:todayS(), amount:e.amount, total:e.total, walletId:e.x.w.id, note:v.note.trim()}));
+    entries.forEach((e, i) => {
+      const c = {id:uid(), ts:ts + 10 + i, date:todayS(), amount:e.amount, total:e.total, walletId:e.x.w.id, note:v.note.trim()};
+      S.cashCounts.push(c);
+      // الفرق بيتسجّل لوحده على "فرق خزنة" (عجز أو زيادة)
+      if(trusted(e) && Math.abs(e.amount - e.x.value) > 1) S.tx.push(cdTx(c, e.x.w.id, e.amount - e.x.value));
+    });
     save();
     const tot = sum(entries, e => e.total), free = sum(entries, e => e.amount), res = tot - free;
-    if(over.length) toast(overDone ? `اتسجّل الجرد + ${fmt(overSum)} ج فرق زيادة` : `اتسجّل الجرد — رصيدك اتظبط على ${fmt(free)}، والـ${fmt(overSum)} الزيادة ما اتسجلوش كحركة`, false, 6000);
-    else if(short.length) toast(S.tx.some(t => t.ts >= ts && t.ts < ts + 5) ? `اتسجّل الجرد + ${fmt(shortSum)} ج فرق ناقص (متنوع)` : `اتسجّل الجرد — رصيدك اتظبط على ${fmt(free)}، والـ${fmt(shortSum)} الناقصين ما اتسجلوش كمصروف`, false, 6000);
+    if(over.length || short.length) toast([short.length ? `عجز ${fmt(shortSum)}` : '', over.length ? `زيادة ${fmt(overSum)}` : ''].filter(Boolean).join(' · ') + ' ج — اتسجّل على "فرق خزنة"', false, 6000);
     else if(!short.length) toast(res > 0.5 ? `اتسجّل ✔ في الخزنة ${fmt(tot)} — منهم ${fmt(res)} محجوز للمواعيد، ورصيدك ${fmt(free)}` : 'اتسجّل الرصيد ✔', false, res > 0.5 ? 6000 : 0);
   });
 }
@@ -4649,7 +4680,7 @@ const ACT = {
     if(!confirm(pay && du ? 'تمسح الدفعة دي؟ الميعاد هيرجع زي ما كان قبلها، والمحجوز يرجع محجوز.' : linked.length ? 'تمسح التحويل ده ورسومه؟' : 'تمسح الحركة دي؟')) return;
     let drop = new Set([t.id, ...linked.map(x => x.id)]);
     // مسح "فرق جرد الفلوس": لو سجّلت بعد الجرد المصاريف اللي كانت هي الفرق، نحطها قبل الجرد — وإلا تتخصم من رصيدك مرتين
-    if(t.type === 'exp' && /^فرق جرد الفلوس/.test(t.note || '')){
+    if(t.type === 'exp' && (t.cashDiff === '-' || /^فرق جرد الفلوس/.test(t.note || ''))){
       const wid = walletOf(t), c = (S.cashCounts || []).filter(x => x.date === t.date && cwid(x) === wid && x.ts > t.ts && x.ts - t.ts < 60000).pop();
       const latest = c && !(S.cashCounts || []).some(x => cwid(x) === wid && evKey(x) > evKey(c));
       const cand = latest ? S.tx.filter(x => x.type === 'exp' && x !== t && walletOf(x) === wid && evKey(x) > evKey(c) && diffDays(c.date, x.date) <= 3).sort((a, b) => evKey(a) < evKey(b) ? -1 : 1) : [];
@@ -5392,7 +5423,7 @@ async function pullRemote(manual){
       const merged = mergeStates(remote, S);
       const keep = {syncUrl:S.settings.syncUrl, syncSecret:S.settings.syncSecret, lastWallet:S.settings.lastWallet};
       S = merged; Object.assign(S.settings, keep); LASTJ = null; S.updatedAt = Math.max(Date.now(), rUp + 1);
-      persist(); setSynced(rUp); VIEW = periodOf(todayS()); render(); toast('🔄 اتدمجت بيانات الجهاز مع جوجل شيت');
+      cashDiffFix(); persist(); setSynced(rUp); VIEW = periodOf(todayS()); render(); toast('🔄 اتدمجت بيانات الجهاز مع جوجل شيت');
       return pushRemote(false);
     }else if(dirty || S.updatedAt > rUp){
       return pushRemote(false);
