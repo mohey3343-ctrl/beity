@@ -275,6 +275,8 @@
   .tbl tr.shop-grp td{background:rgba(255,255,255,.06); padding-top:10px; font-size:13.5px;}
   #jardForm.only-empty .jard-row.filled:not(:focus-within), #jardForm.only-empty .jard-row.done:not(:focus-within){display:none}
   #jardForm.only-empty [data-g].all-done{display:none}
+  .jard-row.chk{background:var(--warn-bg); border-radius:12px; outline:1.5px solid var(--warn);}
+  .jard-row.chk .nm::after{content:'⚠️ ' attr(data-chk); display:block; font-size:11px; color:var(--warn); font-weight:600;}
   .jard-row.done .nm::after{content:' ✓ اتجرد'; font-size:11px; color:var(--good); font-weight:600;}
   .jard-row:not(.filled) input[data-item]{border-color:rgba(255,200,80,.45)}
   .jsum{font-size:11.5px; color:var(--soft); min-width:0}
@@ -716,7 +718,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-05 · 16:00';
+const APP_VER = '2026-12-06 · 12:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -2532,9 +2534,42 @@ function jardEmptyApply(){
   });
   const n = $('[data-l="jardLeft"]'); if(n) n.textContent = `(${left})`;
 }
+/* ===== مراجعة رقم الجرد قبل الحفظ =====
+   بيلقط الأرقام اللي شكلها غلطة كتابة (كتبت 50 بدل 0.05، أو نص كيلو بدل 50 جرام…) — بينبّهك بس، ولو موافق بيكمّل.
+   q = الكمية بالمقياس (KG/L/PCS) */
+function countCheck(it, q){
+  if(!(q > 0)) return null;
+  const e = estStock(it), a = actualInfo(it), f = packF(it), r = dailyRate(it).v, B = baseOf(it), out = [];
+  const Q = x => qtyPlain(it, x).replace(/[⁦⁩]/g, '');
+  // ١) أكتر من اللي كان عندك + اللي اشتريته من آخر جرد (مش ممكن من غير شراء ما اتسجلش)
+  if(a && !a.noCount && q > a.qty * 1.25 + (B === 'PCS' ? 1 : 0.05)) out.push(`أكتر من آخر جرد + اللي اشتريته بعده (${Q(a.qty)}) — في شراء ما اتسجلش؟`);
+  // ٢) غلطة صفر/وحدة: الرقم قد المتوقع ×10 أو ×100 أو ×1000
+  const ref = e > 0.001 ? e : a && a.qty > 0.001 ? a.qty : 0;
+  let hint = '';
+  if(ref) for(const k of [1000, 100, 10]){ const x = q / ref; if(x > k * 0.6 && x < k * 1.6){ hint = `يمكن قصدك ${Q(q / k)}؟`; out.push(`قد المتوقع (${Q(ref)}) ×${k} تقريبًا`); break; } }
+  // ٣) رقم كبير قوي على الصنف ده (من غير مرجع)
+  if(!out.length){
+    const big = Math.max(r * 120, f * 12, B === 'PCS' ? 60 : 10);
+    if(q > big) out.push(`رقم كبير على ${it.name} (بتستهلك ${r > 0 ? Q(r * 30) + ' في الشهر' : 'مش معروف لسه'})`);
+  }
+  return out.length ? {it, q, why:out.join(' · '), hint} : null;
+}
+/* لو فيه أرقام غريبة: يعرضها ويسألك. موافق = يكمّل زي ما هي · إلغاء = يرجعك للخانة تصلّحها */
+function countCheckOK(list){
+  const bad = list.map(x => countCheck(x.it, x.qty)).filter(Boolean);
+  if(!bad.length) return true;
+  document.querySelectorAll('#jardForm .jard-row.chk').forEach(r => r.classList.remove('chk'));
+  bad.forEach(b => { const inp = document.querySelector(`#jardForm input[data-item="${b.it.id}"]`); if(inp){ const row = inp.closest('.jard-row'), nm = row.querySelector('.nm'); row.classList.add('chk'); if(nm) nm.dataset.chk = b.hint || 'راجع الرقم'; } });
+  const msg = `راجع ${bad.length === 1 ? 'الرقم ده' : 'الأرقام دي'} — شكلها غلطة كتابة:\n\n` + bad.slice(0, 8).map(b => `• ${b.it.name}: ${qtyPlain(b.it, b.q).replace(/[⁦⁩]/g, '')} — ${b.why}${b.hint ? ' ' + b.hint : ''}`).join('\n') + `\n\nموافق = سجّلها زي ما هي · إلغاء = ارجع أصلّحها`;
+  if(confirm(msg)) return true;
+  const first = document.querySelector('#jardForm .jard-row.chk input[data-item]');
+  if(first){ first.closest('.jard-row').scrollIntoView({block:'center'}); first.focus(); first.select && first.select(); }
+  return false;
+}
 function jardRowMark(inp){
   const row = inp.closest('.jard-row'); if(!row) return;
   row.classList.toggle('filled', inp.value.trim() !== '');
+  row.classList.remove('chk');
   jardEmptyApply();
   const sm = row.querySelector('.jsum'); if(sm) sm.textContent = inp.value.includes('+') && num(inp.value) ? '= ' + fmtQ(num(inp.value)) : '';
 }
@@ -4223,6 +4258,7 @@ function countItem(id){
       ${jardUnitSel(it, jv, `name="ju" data-junit="${it.id}"`)}<input name="qty" data-item="${it.id}" inputmode="decimal" autofocus placeholder="${e != null ? fmtQ(e / jardF(it, jv)) : ''}"></div>` + Fd.foot('حفظ');
   openSheet('جرد ' + it.name, body, v => {
     if(!need(String(v.qty).trim() !== '', 'اكتب الكمية')) return false;
+    if(!countCheckOK([{it, qty:num(v.qty) * jardF(it, v.ju || 'pack')}])) return false;
     return pushCounts([{it, qty:num(v.qty) * jardF(it, v.ju || 'pack')}], () => {
       save(); const c = S.counts[S.counts.length - 1];
       const msg = sinceLastTxt(it, c); toast(msg || 'اتسجّل الجرد', false, msg ? 7000 : 0);
@@ -5004,6 +5040,7 @@ const ACT = {
       const it = byId(S.items, inp.dataset.item), sel = inp.closest('.jard-row').querySelector('select[data-junit]'), dr = jd[it.id];
       filled.push({it, qty:num(inp.value) * jardF(it, sel ? sel.value : 'base'), ts:dr && dr.v === inp.value.trim() ? dr.t : undefined});
     });
+    if(!countCheckOK(filled)) return;
     // الأصناف اللي سبتها فاضية والبرنامج فاكر إن عندك منها: نسألك لو فيها حاجة خلصت
     const done = new Set(filled.map(x => x.it.id));
     const countedToday = new Set(S.counts.filter(c => c.date === todayS()).map(c => c.itemId));

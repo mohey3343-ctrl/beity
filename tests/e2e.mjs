@@ -725,6 +725,37 @@ await test('🔎 ساعدني ألاقي الفرق: حركة بتاريخ قب�
   assert.match(await page.textContent('#sheetBody'), /ناقص\s*860/);
 });
 
+await test('مراجعة رقم الجرد: 50 بدل 0.05، أو أكتر من اللي كان + اللي اتشرى، بينبّه ويعلّم الصف — وموافق يكمّل', async page => {
+  await ev(page, () => {
+    const D = s => Date.parse(s);
+    S.items.push({ id: 'k', name: 'كمون', group: 'توابل', base: 'KG', price: 400 }, { id: 'r', name: 'رز', group: 'تموين', base: 'KG', price: 30 }, { id: 'z', name: 'زيت', group: 'تموين', base: 'L', price: 60 });
+    S.counts.push({ id: 'c1', ts: D('2026-09-20T10:00:00'), itemId: 'k', date: '2026-09-20', qty: 0.08 }, { id: 'c2', ts: D('2026-10-01T10:00:00'), itemId: 'k', date: '2026-10-01', qty: 0.06 },
+      { id: 'c3', ts: D('2026-10-01T10:00:00'), itemId: 'r', date: '2026-10-01', qty: 2 }, { id: 'c4', ts: D('2026-10-01T10:00:00'), itemId: 'z', date: '2026-10-01', qty: 1 });
+    S.tx.push({ id: 'b', ts: D('2026-10-03T10:00:00'), type: 'exp', cat: 'house', itemId: 'r', qty: 1, amount: 30, date: '2026-10-03' });
+    save(); ACT.tab({ tab: 'stock' }); ACT.sub({ k: 'stock', v: 'jard' });
+  });
+  const chk = await ev(page, () => [countCheck(byId(S.items, 'k'), 50), countCheck(byId(S.items, 'r'), 5), countCheck(byId(S.items, 'r'), 2.5), countCheck(byId(S.items, 'z'), 0.8)].map(x => x && (x.hint || x.why)));
+  assert.match(chk[0], /يمكن قصدك 50 جم/);              // كمون 50 KG = المتوقع (~0.05) × 1000
+  assert.match(chk[1], /أكتر من آخر جرد \+ اللي اشتريته بعده \(3 KG\)/);
+  assert.deepEqual(chk.slice(2), [null, null]);           // رز 2.5 من 3، زيت 0.8 — طبيعي
+  let msg = ''; page.removeAllListeners('dialog'); page.on('dialog', d => { msg = d.message(); d.dismiss(); });
+  await page.fill('#jardForm input[data-item="k"]', '50'); await page.dispatchEvent('#jardForm input[data-item="k"]', 'input');
+  await page.click('[data-act="saveJard"]');
+  assert.match(msg, /كمون: 50 KG/);
+  assert.equal(await ev(page, () => S.counts.length), 4);                                    // ما اتسجلش
+  assert.equal(await page.$$eval('#jardForm .jard-row.chk', a => a.length), 1);
+  await page.fill('#jardForm input[data-item="k"]', '0.05'); await page.dispatchEvent('#jardForm input[data-item="k"]', 'input');
+  assert.equal(await page.$$eval('#jardForm .jard-row.chk', a => a.length), 0);
+  page.removeAllListeners('dialog'); page.on('dialog', d => d.accept());
+  await page.click('[data-act="saveJard"]'); if (await page.isVisible('#sheetWrap.open')) await submit(page);
+  assert.equal(await ev(page, () => S.counts.filter(c => c.itemId === 'k').at(-1).qty), 0.05);
+  // ولو موافق على رقم غريب: بيتسجّل زي ما هو
+  await ev(page, () => countItem('r'));
+  await page.selectOption('#sheetBody [name="ju"]', 'base').catch(() => {});
+  await fill(page, 'qty', 30); await submit(page);
+  assert.equal(await ev(page, () => S.counts.filter(c => c.itemId === 'r').at(-1).qty), 30);
+});
+
 await test('هدف لسه ما بدأش: مش بيتخصم من خطة الشهر لحد شهر البداية', async page => {
   await ev(page, () => { ACT.tab({ tab: 'goals' }); goalForm(); });
   await fill(page, 'name', 'عربية'); await fill(page, 'target', 120000);
