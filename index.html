@@ -198,6 +198,8 @@
   .hist-tbl tr.ihist-row{cursor:pointer;}
   .ms-tbl{font-size:12.5px;} .ms-tbl th{white-space:nowrap; font-size:11px;} .ms-tbl td{padding:7px 4px;}
   .ms-tbl tr.ms-cur td{opacity:.75;} .ms-tbl tr.ms-avg td{border-top:1.5px solid var(--ink); border-bottom:0;}
+  .sx-row{display:flex; align-items:center; gap:8px; padding:7px 0; border-bottom:1px solid var(--line);}
+  .sx-row .sx-n{flex:1; min-width:0;} .sx-row.ticked .sx-n{opacity:.45; text-decoration:line-through;}
   .wk{margin:0 0 12px; cursor:pointer;}
   .wk-bars{position:relative; display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:8px; align-items:end; margin-top:8px;}
   .wk-bars i{display:block; border-radius:7px; background:var(--night); opacity:.28;}
@@ -271,7 +273,7 @@
   .hero-mini{display:flex; flex-wrap:wrap; gap:6px 14px; justify-content:space-between; font-size:12.5px; color:var(--soft); cursor:pointer;}
   .hero-mini b{color:var(--ink); font-size:15px; margin-inline-start:4px;}
   .tbl tr.shop-grp td{background:rgba(255,255,255,.06); padding-top:10px; font-size:13.5px;}
-  #jardForm.only-empty .jard-row.filled, #jardForm.only-empty .jard-row.done{display:none}
+  #jardForm.only-empty .jard-row.filled:not(:focus-within), #jardForm.only-empty .jard-row.done:not(:focus-within){display:none}
   #jardForm.only-empty [data-g].all-done{display:none}
   .jard-row.done .nm::after{content:' ✓ اتجرد'; font-size:11px; color:var(--good); font-weight:600;}
   .jard-row:not(.filled) input[data-item]{border-color:rgba(255,200,80,.45)}
@@ -714,7 +716,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-04 · 12:00';
+const APP_VER = '2026-12-04 · 18:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -868,7 +870,7 @@ function fresh(){
   return {
     v:1, updatedAt:0,
     settings:{cycleDay:1, coverMode:'month', bufferDays:3, debtExtra:0, syncUrl:'', syncSecret:''},
-    incomes:[], bills:[], debts:[], goals:[], items:[], counts:[], tx:[], cashCounts:[], dues:[], recvs:[], wallets:[{id:'w_main', name:'كاش', icon:'💵'}],
+    incomes:[], bills:[], debts:[], goals:[], items:[], counts:[], tx:[], cashCounts:[], dues:[], recvs:[], shopExtra:[], wallets:[{id:'w_main', name:'كاش', icon:'💵'}],
     cats: DEFAULT_CATS.map(c => Object.assign({}, c)),
   };
 }
@@ -987,7 +989,9 @@ function persist(){
   try{ localStorage.setItem(KEY, JSON.stringify(S)); }
   catch(e){ toast('مش قادر يحفظ على الجهاز!', true); }
 }
+let SX_PENDING = null;
 function save(){
+  if(SX_PENDING && S.tx.length > SX_PENDING.n0){ const id = SX_PENDING.id; SX_PENDING = null; const before = (S.shopExtra || []).length; S.shopExtra = (S.shopExtra || []).filter(x => x.id !== id); if(S.shopExtra.length < before) tombAdd(S, [id]); }
   // أي حركة جديدة اتعملت من شاشة فيها اختيار محفظة بتاخد المحفظة دي
   if(PENDING_WALLET) for(let i = PENDING_WALLET.n0; i < S.tx.length; i++) if(!S.tx[i].walletId && S.tx[i].type !== 'xfer') S.tx[i].walletId = PENDING_WALLET.w;
   S.updatedAt = Date.now();
@@ -2412,7 +2416,8 @@ function jardEmptyApply(){
   const f = $('#jardForm'); if(!f) return;
   let left = 0;
   f.querySelectorAll('[data-g]').forEach(g => {
-    const rows = [...g.querySelectorAll('.jard-row')], open = rows.filter(r => !r.classList.contains('filled') && !r.classList.contains('done'));
+    // الصف اللي بتكتب فيه دلوقتي بيفضل ظاهر لحد ما تخرج منه (كتبت "0." ولسه هتكمل الرقم)
+    const rows = [...g.querySelectorAll('.jard-row')], open = rows.filter(r => (!r.classList.contains('filled') && !r.classList.contains('done')) || r.contains(document.activeElement));
     g.classList.toggle('all-done', !open.length); left += open.length;
   });
   const n = $('[data-l="jardLeft"]'); if(n) n.textContent = `(${left})`;
@@ -2548,6 +2553,31 @@ function shopQty(it, q, view, html){
   if(view === 'base' || !hasPack(it)) return baseTxt;
   return `${fmtQ(q / it.pf)} ${html ? esc(it.pu) : it.pu}`;
 }
+/* ===== حاجات زيادة في قايمة الشراء =====
+   حاجة عايز تشتريها والبرنامج مش مقترحها: صنف من الاستوك (بيتشرى عادي ويتضاف للموجود)، أو أي حاجة تانية بالاسم (بتتسجّل مصروف) */
+function shopExtraHtml(TICKS){
+  const L = (S.shopExtra || []);
+  const row = x => { const it = x.itemId && byId(S.items, x.itemId), tk = !!TICKS['x_' + x.id];
+    return `<div class="sx-row${tk ? ' ticked' : ''}" data-sx="${x.id}"><button type="button" class="tick ${tk ? 'on' : ''}" data-act="shopTick" data-id="x_${x.id}" aria-label="في السلة">${tk ? '✓' : ''}</button>
+      <span class="sx-n"><b>${esc(it ? it.name : x.name)}</b>${x.qty ? ` <span class="muted">· ${esc(x.qty)}</span>` : ''}${it ? '' : ' <span class="tag">مش في الاستوك</span>'}</span>
+      <button type="button" class="btn sm good" data-act="sxBuy" data-id="${x.id}">اشتريته</button><button type="button" class="btn sm ghost" data-act="sxDel" data-id="${x.id}" aria-label="شيله">✕</button></div>`; };
+  return `<div class="card" data-l="shopExtra"><h3>➕ عايز تشتري كمان</h3>
+    ${L.map(row).join('')}
+    <div class="row" style="gap:6px; margin-top:${L.length ? 8 : 0}px"><input id="sxName" list="sxDL" placeholder="اسم الحاجة: شاحن، صابون أطباق…" autocomplete="off" style="flex:1; min-width:0; padding:10px 12px; border:1px solid var(--line); border-radius:12px; background:var(--card-2); color:var(--ink)">
+      <input id="sxQty" placeholder="كام؟" style="width:70px; padding:10px 8px; border:1px solid var(--line); border-radius:12px; background:var(--card-2); color:var(--ink); text-align:center">
+      <button type="button" class="btn sm dark" data-act="sxAdd">+ ضيف</button></div>
+    <datalist id="sxDL">${S.items.map(it => `<option value="${esc(it.name)}">`).join('')}</datalist>
+    <div class="muted" style="font-size:11.5px; margin-top:6px">لو اسمه صنف من الاستوك بيتربط بيه (والشراء بيتضاف للموجود)، ولو حاجة جديدة بتتسجّل مصروف عادي لما تشتريها.</div></div>`;
+}
+function sxAdd(){
+  const n = ($('#sxName') || {}).value || '', q = (($('#sxQty') || {}).value || '').trim(), name = n.trim();
+  if(!need(name, 'اكتب اسم الحاجة')) return;
+  const k = dupKey(name), it = S.items.find(x => dupKey(x.name) === k) || null;
+  S.shopExtra = S.shopExtra || [];
+  if(S.shopExtra.some(x => (it && x.itemId === it.id) || (!it && dupKey(x.name) === k))){ toast('موجودة في القايمة'); return; }
+  S.shopExtra.push({id:uid(), name:it ? it.name : name, itemId:it ? it.id : undefined, qty:q || undefined, at:todayS()});
+  save(); setTimeout(() => { const el = $('#sxName'); if(el) el.focus(); }, 30);
+}
 function shopHtml(){
   const L = shopList(), TICKS = shopTicks(), need = L.filter(x => x.qty > 0).sort((a, b) => (!!TICKS[a.it.id] - !!TICKS[b.it.id]) || (daysLeft(a.it) || 0) - (daysLeft(b.it) || 0));
   const nTick = need.filter(x => TICKS[x.it.id]).length;
@@ -2570,6 +2600,7 @@ function shopHtml(){
     ${unknown ? `<div class="note">⚠️ <b>${unknown}</b> صنف ما اتعملهمش جرد، فبنعتبر الموجود منهم صفر. <a href="#" data-act="sub" data-k="stock" data-v="jard">اعمل جرد</a></div>` : ''}
   </div>`;
   if(Math.abs(total - curO.houseToBuy) > 1) h = h.replace(/<\/div>$/, `<div class="note" style="margin-top:10px">لآخر الشهر المالي (<b class="num">${curO.houseDaysLeft}</b> يوم) هتحتاج بـ <b class="num">${fmt(curO.houseToBuy)}</b> ج بس — ده اللي محسوب في خطة الشهر. القايمة تحت محسوبة على ${S.settings.coverMode === 'period' ? 'آخر الشهر' : 'شهر كامل'}${S.settings.bufferDays ? ' + الاحتياطي' : ''}.</div></div>`);
+  h += shopExtraHtml(TICKS);
   if(!need.length) return h + `<div class="card empty"><div class="e-ic">✅</div>البيت مكفي للمدة دي — مش محتاج تشتري حاجة.</div>` + pausedHtml();
   h += `<div class="card"><div class="row" style="margin-bottom:8px"><div><div class="muted">التكلفة المتوقعة</div><div style="font-size:22px">${money(total)}</div></div>
     <div class="btns"><button class="btn" data-act="shareList">مشاركة</button><button class="btn primary" data-act="buyMany">اشتريتهم</button></div></div>
@@ -3531,7 +3562,7 @@ function quickAdd(preset){
     if(g.length > 1) body += `<div class="note">🧾 جزء من فاتورة فيها <b class="num">${g.length}</b> حاجة بإجمالي <b class="num">${fmt(sum(g, x => x.amount))}</b> ج
       <div style="margin-top:8px"><button type="button" class="btn sm danger" data-act="delGroup" data-id="${t.grp}">امسح الفاتورة كلها</button></div></div>`;
   }
-  body += Fd.text('note', 'ملاحظة (اختياري)', t ? t.note : '', 'placeholder="مثلاً: خضار من السوق"');
+  body += Fd.text('note', 'ملاحظة (اختياري)', t ? t.note : (preset.note || ''), 'placeholder="مثلاً: خضار من السوق"');
   body += Fd.date('date', 'التاريخ', t ? t.date : (preset.date || todayS()));
   if(t ? t.type !== 'xfer' && t.type !== 'inc' : type === 'exp') body += preCountHtml(t);
   body += Fd.foot(t ? 'حفظ التعديل' : 'سجّل', t ? {act:'delTx', id:t.id} : null);
@@ -4898,12 +4929,24 @@ const ACT = {
     const cover = coverDays();
     const L = shopList().filter(x => x.qty > 0), sv = S.settings.shopView;
     const line = x => `• ${x.it.name}: ${shopQty(x.it, x.qty, sv)}${hasPack(x.it) && !isLoose(x.it) ? ` (${shopQty(x.it, x.qty, sv === 'base' ? 'pack' : 'base')})` : ''}`;
-    const txt = `🛒 قائمة مشتريات البيت (تكفي ${cover} يوم${L.some(x => x.fresh) ? ` — والخضار والفاكهة ${freshDays()} يوم` : ''})\n` + shopRows(L).map(x => x.head ? `\n— ${x.head} —` : line(x)).join('\n');
+    const X = (S.shopExtra || []).map(x => `• ${(x.itemId && byId(S.items, x.itemId) || x).name}${x.qty ? ': ' + x.qty : ''}`);
+    const txt = `🛒 قائمة مشتريات البيت (تكفي ${cover} يوم${L.some(x => x.fresh) ? ` — والخضار والفاكهة ${freshDays()} يوم` : ''})\n` + shopRows(L).map(x => x.head ? `\n— ${x.head} —` : line(x)).join('\n') + (X.length ? '\n\n— كمان —\n' + X.join('\n') : '');
     if(navigator.share) navigator.share({text:txt}).catch(() => {});
     else if(navigator.clipboard) navigator.clipboard.writeText(txt).then(() => toast('اتنسخت القائمة'));
     else openSheet('القائمة', `<div class="pre">${esc(txt)}</div>`);
   },
   shopSort:(d) => { S.settings.shopSort = d.v; save(); },
+  sxAdd,
+  // اسمها بيبدأ بـ del عشان المسح يتعلّم عليه في المزامنة
+  sxDel:(d) => ACT.delShopExtra(d),
+  delShopExtra:(d) => { S.shopExtra = (S.shopExtra || []).filter(x => x.id !== d.id); save(); },
+  // اشتريته: صنف من الاستوك ← شاشة الشراء العادية · حاجة جديدة ← تسجيل مصروف بالاسم. وبعد التسجيل بتتشال من القايمة
+  sxBuy:(d) => {
+    const x = (S.shopExtra || []).find(y => y.id === d.id); if(!x) return;
+    const n0 = S.tx.length, it = x.itemId && byId(S.items, x.itemId);
+    SX_PENDING = {id:x.id, n0};
+    if(it) buyItem(it.id); else quickAdd({cat:'market', note:x.name});
+  },
   realOnly:() => { S.settings.realOnly = !realOnly(); save(); toast(realOnly() ? 'تمام — الاستهلاك بقى من الجرد والمشتريات بس' : 'رجع يستخدم التقدير لحد ما يبقى فيه بيانات'); },
   splitForm:() => splitForm(),
   splitAdd:() => { SPLIT.B.push({id:uid(), name:'بند جديد', icon:'📦', amount:0, cats:[]}); SPLIT.draw(); },
@@ -5166,6 +5209,9 @@ document.addEventListener('click', e => {
   e.preventDefault();
   fn(el.dataset, el);
 });
+document.addEventListener('keydown', e => { if(e.key === 'Enter' && e.target && (e.target.id === 'sxName' || e.target.id === 'sxQty')){ e.preventDefault(); sxAdd(); } });
+// خرجت من خانة في الجرد: نخبّي الصف (والمجموعة) لو "اللي لسه ما اتجردش" شغال
+document.addEventListener('focusout', e => { if(e.target.matches && e.target.matches('#jardForm input[data-item]')) setTimeout(jardEmptyApply, 0); });
 // فتح/قفل "الحسبة الكاملة" بيتفتكر على الجهاز
 document.addEventListener('toggle', e => { if(e.target.dataset && e.target.dataset.actToggle === 'planFull'){ try{ localStorage.setItem(PF_KEY, e.target.open ? '1' : '0'); }catch(_){} } }, true);
 document.addEventListener('change', e => {
@@ -5340,7 +5386,7 @@ async function api(method, payload){
    ٣) لو فيه تعديلات هنا ونسخة أحدث هناك (أو الجهاز ده فاضي/أصغر بكتير) بندمج الاتنين
       بدل ما نختار واحدة — ومفيش حاجة بتضيع. اللي اتمسح بإيدك بيتسجل (tomb) فما يرجعش. */
 let SYNC_READY = false;
-const MERGE_KEYS = ['tx', 'counts', 'cashCounts', 'items', 'dues', 'recvs', 'goals', 'debts', 'bills', 'incomes', 'cats', 'wallets'];
+const MERGE_KEYS = ['tx', 'counts', 'cashCounts', 'items', 'dues', 'recvs', 'goals', 'debts', 'bills', 'incomes', 'cats', 'wallets', 'shopExtra'];
 /* حجم البيانات الحقيقية (كل الأنواع، من غير الحاجات الافتراضية زي محفظة الكاش والتصنيفات) */
 const dataSize = st => { const f = fresh(); return sum(MERGE_KEYS, k => Math.max(0, (st[k] || []).length - (f[k] || []).length)); };
 /* علامة المسح: "id|وقت المسح" — العلامات القديمة من غير وقت بتمسح دايمًا.

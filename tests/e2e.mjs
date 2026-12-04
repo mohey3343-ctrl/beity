@@ -651,6 +651,25 @@ await test('فرق خزنة للقديم: "فرق جرد الفلوس" اللي 
   assert.equal(await ev(page, () => [cashDiffFix(), !!byId(S.tx, 'cd_k3')].join()), '0,false');
 });
 
+await test('قايمة الشراء: تضيف حاجة مش مقترحة (صنف من الاستوك أو حاجة جديدة)، وتتشال لما تسجّل إنك اشتريتها', async page => {
+  await ev(page, () => { S.items.push({ id: 'sb', name: 'صابون أطباق', group: 'منظفات', base: 'L', price: 40 }); save(); ACT.tab({ tab: 'stock' }); ACT.sub({ k: 'stock', v: 'shop' }); });
+  await page.fill('#sxName', 'شاحن موبايل'); await page.fill('#sxQty', '1'); await page.click('[data-act="sxAdd"]');
+  await page.fill('#sxName', 'صابون اطباق'); await page.press('#sxName', 'Enter');
+  assert.deepEqual(await ev(page, () => S.shopExtra.map(x => [x.name, x.itemId || '', x.qty || ''])), [['شاحن موبايل', '', '1'], ['صابون أطباق', 'sb', '']]);
+  await page.fill('#sxName', 'شاحن موبايل'); await page.click('[data-act="sxAdd"]');
+  assert.equal(await ev(page, () => S.shopExtra.length), 2);                          // مش بيتكرر
+  // الحاجة الجديدة: "اشتريته" بيفتح تسجيل مصروف بالاسم، وبعد التسجيل بتتشال
+  await page.click('[data-sx] [data-act="sxBuy"]');
+  assert.equal(await page.inputValue('#sheetBody [name="note"]'), 'شاحن موبايل');
+  await fill(page, 'amount', 250); await submit(page);
+  assert.deepEqual(await ev(page, () => [S.shopExtra.map(x => x.name), S.tx.at(-1).amount, S.tx.at(-1).note]), [['صابون أطباق'], 250, 'شاحن موبايل']);
+  // الصنف من الاستوك: شاشة الشراء العادية، والكمية بتتضاف للموجود
+  await page.click('[data-sx] [data-act="sxBuy"]');
+  assert.match(await page.textContent('#sheetTitle'), /اشتريت صابون أطباق/);
+  await fill(page, 'qty', 1); await fill(page, 'amount', 40); await submit(page);
+  assert.deepEqual(await ev(page, () => [S.shopExtra.length, estStock(byId(S.items, 'sb'))]), [0, 1]);
+});
+
 await test('هدف لسه ما بدأش: مش بيتخصم من خطة الشهر لحد شهر البداية', async page => {
   await ev(page, () => { ACT.tab({ tab: 'goals' }); goalForm(); });
   await fill(page, 'name', 'عربية'); await fill(page, 'target', 120000);
@@ -1434,7 +1453,10 @@ await test('الجرد: 0.03+0.1 بيتجمع، و"اللي لسه ما اتجر
   assert.match(await page.textContent('[data-l="jardLeft"]'), /\(2\)/);
   await page.click('[data-act="jardOnlyEmpty"]');
   assert.deepEqual(await page.$$eval('#jardForm .jard-row', a => a.filter(r => r.offsetParent).map(r => r.dataset.nm)), ['رز', 'زيت']);
-  await page.fill('#jardForm input[data-item="z"]', '1'); await page.dispatchEvent('#jardForm input[data-item="z"]', 'input');
+  await page.focus('#jardForm input[data-item="z"]'); await page.keyboard.type('0.');   // لسه بيكتب: الصف يفضل ظاهر
+  assert.equal(await page.isVisible('#jardForm input[data-item="z"]'), true);
+  await page.keyboard.type('5');
+  await page.focus('#jardForm input[data-item="r"]'); await page.waitForTimeout(50);   // خرج منه: يتخبّى هو ومجموعته
   assert.equal(await page.isVisible('[data-g="زيوت"]'), false);   // المجموعة كلها اتجردت فاتخبّت
   assert.match(await page.textContent('[data-l="jardLeft"]'), /\(1\)/);
 });
