@@ -718,7 +718,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-06 · 15:00';
+const APP_VER = '2026-12-07 · 12:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -1376,6 +1376,7 @@ function coverDays(){
   return 30;
 }
 /* days: لو اتبعت = بنحسب على عدد الأيام ده بالظبط (خطة الشهر: لآخر الشهر المالي) — وإلا حسب اختيارك في "أشتري إيه" */
+const SHOP_SLACK = 0.2;   // زيادة لحد 20% من عبوة مقفولة ما تخليناش نطلب عبوة كمان
 function shopList(days){
   const cover0 = days != null ? days : coverDays() + (S.settings.bufferDays || 0);
   return S.items.filter(it => !isPaused(it)).map(it => {
@@ -1385,7 +1386,14 @@ function shopList(days){
     const need = rate.v * cover - have;
     let qty = 0;
     // العبوة المقفولة بنقرّبها لعدد عبوات كامل — والفرط (خضار، فاكهة، لحمة…) بالظبط على قد الاستهلاك (لأقرب 10 جرام/مللي)
-    if(need > 0.001){ const step = isLoose(it) ? (baseOf(it) === 'PCS' ? 1 : 0.01) : hasPack(it) ? it.pf : 1; qty = Math.round(Math.ceil(need / step - 1e-9) * step * 1000) / 1000; }
+    if(need > 0.001){
+      const loose = isLoose(it), step = loose ? (baseOf(it) === 'PCS' ? 1 : 0.01) : hasPack(it) ? it.pf : 1, n = need / step;
+      let k = Math.ceil(n - 1e-9);
+      // العبوة المقفولة: لو الزيادة عن عدد عبوات كامل صغيرة (لحد 20% من عبوة) ما نطلبش عبوة زيادة —
+      // محتاج 115 جرام والعلبة 110 = علبة واحدة مش اتنين. إلا لو مفيش عندك خالص، ساعتها عبوة على الأقل
+      if(!loose && step > 1e-9 && k >= 1 && n - (k - 1) <= SHOP_SLACK + 1e-9 && (k - 1 >= 1 || have > 0.001)) k--;
+      qty = loose ? Math.round(k * step * 1000) / 1000 : Math.round(k * step * 1e6) / 1e6;   // عبوة صغيرة (برطمان 47.5 جم): من غير تقريب يبوّظ عدد العبوات
+    }
     // لسه استهلاكه مش معروف بس خلص (جرد صفر أو "خلص"): يدخل القايمة بعبوة واحدة عشان ما يتنسيش
     let unknownOut = false;
     if(!(rate.v > 0) && est != null && est <= 0.001){ qty = hasPack(it) ? it.pf : 1; unknownOut = true; }

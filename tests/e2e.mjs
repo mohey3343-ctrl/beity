@@ -762,6 +762,21 @@ await test('مراجعة رقم الجرد: 50 بدل 0.05، أو أكتر من 
   assert.equal(await ev(page, () => S.counts.filter(c => c.itemId === 'r').at(-1).qty), 30);
 });
 
+await test('أشتري إيه: العبوة المقفولة ما بتتقربش لفوق لو الزيادة صغيرة (115 جرام والعلبة 110 = علبة واحدة)', async page => {
+  const r = await ev(page, () => {
+    S.settings.bufferDays = 0; S.settings.coverMode = 'month';
+    const mk = (id, monthly, have) => { S.items.push({ id, name: 'صنف ' + id, group: 'تموين', base: 'KG', pu: 'علبة', pf: 0.11, monthly, price: 100, loose: false });
+      S.counts.push({ id: 'c' + id, ts: Date.now() - 5, itemId: id, date: '2026-10-09', qty: have }); };
+    mk('a', 0.115, 0);      // 115 جرام وعندك صفر → علبة (1.05 علبة)
+    mk('b', 0.15, 0);       // 150 جرام → 1.36 علبة → علبتين
+    mk('c', 0.115, 0.1);    // عندك 100 جرام ومحتاج 115 → ناقص 15 جرام (0.14 علبة) → ولا حاجة
+    mk('d', 0.015, 0);      // خلصان ومحتاج 15 جرام بس → علبة (مفيش عندك خالص)
+    save(); EPOCH++;
+    return ['a', 'b', 'c', 'd'].map(id => +(shopList().find(x => x.it.id === id).qty / 0.11).toFixed(2));
+  });
+  assert.deepEqual(r, [1, 2, 0, 1]);
+});
+
 await test('هدف لسه ما بدأش: مش بيتخصم من خطة الشهر لحد شهر البداية', async page => {
   await ev(page, () => { ACT.tab({ tab: 'goals' }); goalForm(); });
   await fill(page, 'name', 'عربية'); await fill(page, 'target', 120000);
@@ -1576,13 +1591,13 @@ await test('أشتري إيه: عدد أيام بتختاره، ونسكافيه
 });
 
 await test('قايمة الشراء: زرار "فرط / عبوة" جنب الصنف بيغيّر طريقة الحساب على طول', async page => {
-  await ev(page, () => { S.items.push({ id: 'n', name: 'نشا', group: 'تموين', base: 'KG', pu: 'كيس', pf: 1, monthly: 0.12, price: 40 });
+  await ev(page, () => { S.items.push({ id: 'n', name: 'نشا', group: 'تموين', base: 'KG', pu: 'كيس', pf: 1, monthly: 0.5, price: 40 });
     S.counts.push({ id: 'c', ts: 1, itemId: 'n', date: '2026-10-09', qty: 0.08 }); save(); ACT.tab({ tab: 'stock' }); ACT.sub({ k: 'stock', v: 'shop' }); });
   const q = () => ev(page, () => shopList().find(x => x.it.id === 'n').qty);
   assert.equal(await q(), 1);                                   // عبوة كاملة (كيس كيلو)
   assert.match(await page.textContent('[data-act="toggleLoose"][data-id="n"]'), /كيس/);
   await page.click('[data-act="toggleLoose"][data-id="n"]');
-  assert.equal(await q(), 0.06);                                // فرط: 0.12 × 33/30 − 0.08
+  assert.equal(await q(), 0.47);                                // فرط: 0.5 × 33/30 − 0.08
   assert.match(await page.textContent('[data-act="toggleLoose"][data-id="n"]'), /فرط/);
 });
 
