@@ -718,7 +718,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-06 · 12:00';
+const APP_VER = '2026-12-06 · 12:30';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -961,7 +961,7 @@ function caBreak(ex, wid){
 function caTxList(ex, wid){
   if(!ex.T.length) return '<div class="muted">مفيش حركات ما بين الجردين.</div>';
   return `<details style="margin-top:6px"><summary class="muted" style="cursor:pointer">كل الحركات (${ex.T.length})</summary>
-    ${ex.T.slice().reverse().map(t => `<div class="row" style="padding:4px 0; border-bottom:1px solid var(--line); font-size:12.5px; cursor:pointer" data-act="editTx" data-id="${t.id}"><span>${dayLabel(t.date)} · ${esc(txLabel(t) || txInfo(t).title)}</span><b class="num ${walletFlow(t, wid) > 0 ? 'pos' : ''}">${walletFlow(t, wid) > 0 ? '+' : '−'}${fmt(Math.abs(walletFlow(t, wid)))}</b></div>`).join('')}</details>`;
+    ${ex.T.slice().reverse().map(t => `<div class="row" style="padding:4px 0; border-bottom:1px solid var(--line); font-size:12.5px; cursor:pointer" data-act="editTx" data-id="${t.id}"><span>${dayLabel(t.date)} · ${esc(mvLabel(t))}</span><b class="num ${walletFlow(t, wid) > 0 ? 'pos' : ''}">${walletFlow(t, wid) > 0 ? '+' : '−'}${fmt(Math.abs(walletFlow(t, wid)))}</b></div>`).join('')}</details>`;
 }
 /* ===== 🔎 ساعدني ألاقي الفرق =====
    مش بنعرف المصروف اللي ما اتسجلش، بس بنوريك الأماكن اللي غالبًا فيها الغلطة ما بين الجردين:
@@ -970,7 +970,7 @@ function caTxList(ex, wid){
 function diffHints(c, wid){
   const ex = countExpect(wid, evKey(c)); if(!ex) return null;
   const p = ex.last, D = Math.round(c.total - ex.total), out = [];
-  const fl = t => walletFlow(t, wid), lbl = t => esc(txLabel(t) || txInfo(t).title), amt = t => `<b class="num">${fmt(Math.abs(fl(t)))}</b>`;
+  const fl = t => walletFlow(t, wid), lbl = t => esc(mvLabel(t)), amt = t => `<b class="num">${fmt(Math.abs(fl(t)))}</b>`;
   const row = (t, extra) => `<div class="row" style="padding:4px 0; font-size:12.5px; cursor:pointer" data-act="editTx" data-id="${t.id}"><span>${dayLabel(t.date)} · ${lbl(t)}${extra ? ` <span class="muted">${extra}</span>` : ''}</span>${amt(t)}</div>`;
   // ١) اتسجلت ما بين الجردين بس بتاريخ قبل الجرد اللي قبله → البرنامج فاكرها اتصرفت قبله ومش بيخصمها
   const pk = evKey(p), early = S.tx.filter(t => t.type !== 'reserve' && !t.cashDiff && fl(t) !== 0 && t.ts > p.ts && t.ts < c.ts && evKey(t) < pk);
@@ -3062,6 +3062,7 @@ function projT(ts, o, big){
   ts.forEach(t => t.amount >= big ? once += t.amount : small += t.amount);
   return small * scale + once;
 }
+const mvLabel = t => t.type === 'exp' ? txLabel(t) : txInfo(t).title + (t.note && !t.cashDiff ? ' — ' + t.note : '');
 const txLabel = t => (t.itemId && (byId(S.items, t.itemId) || {}).name) || (t.note || '').split(' — ')[0].trim() || catOf(t.cat).name;
 
 function insights(p){
