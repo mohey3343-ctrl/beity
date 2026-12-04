@@ -716,7 +716,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-04 · 18:00';
+const APP_VER = '2026-12-05 · 12:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -911,6 +911,18 @@ function cdTx(c, wid, diff){
   const neg = diff < 0;
   return {id:'cd_' + c.id, ts:c.ts - 3, date:c.date, walletId:wid, type:neg ? 'exp' : 'inc', cat:'cashdiff', cashDiff:neg ? '-' : '+', amount:Math.round(Math.abs(diff)), note:CD_NOTE[neg ? '-' : '+']};
 }
+/* المفروض في الخزنة (كلها، شامل المحجوز) = آخر جرد (كله) + الدخل − كل اللي خرج من بعده.
+   الحجز للمواعيد مش بيطلّع فلوس من الخزنة، فمالوش دخل هنا — كده الفرق ما بيتأثرش لو المحجوز اتحسب من جديد. */
+function countExpect(wid, beforeKey){
+  const cs = (S.cashCounts || []).filter(c => cwid(c) === wid && (!beforeKey || evKey(c) < beforeKey)).sort((a, b) => evKey(a) < evKey(b) ? -1 : 1);
+  const last = cs[cs.length - 1]; if(!last || last.total == null) return null;
+  const lk = evKey(last);
+  const T = S.tx.filter(t => { const k = evKey(t); return k > lk && (!beforeKey || k < beforeKey) && t.type !== 'reserve' && !t.cashDiff && walletFlow(t, wid) !== 0; })
+    .sort((a, b) => evKey(a) < evKey(b) ? -1 : 1);
+  return {last, T, total:last.total + sum(T, t => walletFlow(t, wid))};
+}
+/* "فرق جرد الفلوس" اللي اتسجل مع جرد معيّن */
+const diffTxOf = (c, wid) => S.tx.filter(t => t.cashDiff && walletOf(t) === wid && (t.id === 'cd_' + c.id || (t.date === c.date && t.ts < c.ts && c.ts - t.ts < 60000)));
 function cashDiffFix(){
   let ch = 0;
   S.tx.forEach(t => {
@@ -922,16 +934,54 @@ function cashDiffFix(){
   S.wallets.forEach(w => {
     const cs = (S.cashCounts || []).filter(c => cwid(c) === w.id).sort((a, b) => evKey(a) < evKey(b) ? -1 : 1);
     for(let i = 1; i < cs.length; i++){
-      const p = cs[i - 1], c = cs[i];
-      if(p.total == null || dead.has('cd_' + c.id) || byId(S.tx, 'cd_' + c.id)) continue;   // الجرد القديم (من غير المحجوز) مش مضمون نقارن بيه
-      const pk = evKey(p), ck = evKey(c);
-      if(S.tx.some(t => t.cashDiff && walletOf(t) === w.id && t.date === c.date && t.ts < c.ts && c.ts - t.ts < 60000)) continue;
-      const val = p.amount + sum(S.tx.filter(t => { const k = evKey(t); return k > pk && k < ck; }), t => walletFlow(t, w.id));
-      const diff = c.amount - val;
-      if(Math.abs(diff) > 1){ S.tx.push(cdTx(c, w.id, diff)); ch++; }
+      const c = cs[i]; if(c.total == null) continue;
+      const ex = countExpect(w.id, evKey(c)); if(!ex) continue;            // الجرد اللي قبله قديم (من غير الخزنة كلها) — ما نقارنش
+      const D = Math.round(c.total - ex.total), have = diffTxOf(c, w.id);
+      if(Math.abs(D) <= 1){
+        if(have.length){ const ids = new Set(have.map(t => t.id)); S.tx = S.tx.filter(t => !ids.has(t.id)); tombAdd(S, [...ids]); ch++; }
+        continue;
+      }
+      if(!have.length){ if(!dead.has('cd_' + c.id)){ S.tx.push(cdTx(c, w.id, D)); ch++; } continue; }
+      // موجود: نظبطه على الحسبة الصح، ونشيل أي تكرار
+      const t = have[0], want = cdTx(c, w.id, D);
+      if(t.type !== want.type || t.amount !== want.amount || t.cashDiff !== want.cashDiff){ Object.assign(t, {type:want.type, cat:'cashdiff', cashDiff:want.cashDiff, amount:want.amount, note:want.note}); ch++; }
+      if(have.length > 1){ const ids = new Set(have.slice(1).map(x => x.id)); S.tx = S.tx.filter(x => !ids.has(x.id)); tombAdd(S, [...ids]); ch++; }
     }
   });
   return ch;
+}
+/* ===== حسبة الخزنة: كل جرد قصاد اللي المفروض يبقى فيها، والحركات اللي ما بين الجردين ===== */
+const CA_GROUPS = [['inc', 'دخل', 1], ['exp', 'مصاريف', -1], ['bill', 'التزامات ومواعيد سداد', -1], ['debt', 'أقساط ديون', -1], ['save', 'تحويش', -1], ['lend', 'سلف', -1], ['xfer', 'تحويلات بين المحافظ', 0]];
+function caBreak(ex, wid){
+  const rows = CA_GROUPS.map(([k, n]) => { const T = ex.T.filter(t => t.type === k); return {k, n, T, v:sum(T, t => walletFlow(t, wid))}; }).filter(g => g.T.length);
+  return rows.map(g => `<div class="row" style="padding:3px 0"><span>${g.v >= 0 ? '+' : '−'} ${g.n} <span class="muted" style="font-size:11px">(${g.T.length})</span></span><b class="num">${fmt(Math.abs(g.v))}</b></div>`).join('');
+}
+function caTxList(ex, wid){
+  if(!ex.T.length) return '<div class="muted">مفيش حركات ما بين الجردين.</div>';
+  return `<details style="margin-top:6px"><summary class="muted" style="cursor:pointer">كل الحركات (${ex.T.length})</summary>
+    ${ex.T.slice().reverse().map(t => `<div class="row" style="padding:4px 0; border-bottom:1px solid var(--line); font-size:12.5px; cursor:pointer" data-act="editTx" data-id="${t.id}"><span>${dayLabel(t.date)} · ${esc(txLabel(t) || txInfo(t).title)}</span><b class="num ${walletFlow(t, wid) > 0 ? 'pos' : ''}">${walletFlow(t, wid) > 0 ? '+' : '−'}${fmt(Math.abs(walletFlow(t, wid)))}</b></div>`).join('')}</details>`;
+}
+function cashAudit(){
+  let body = `<div class="muted" style="line-height:1.8; margin-bottom:8px">المفروض في الخزنة = الجرد اللي قبله (كله، شامل المحجوز) + الدخل − كل اللي خرج. الحجز للمواعيد مش بيطلّع فلوس من الخزنة فمش داخل في الحسبة. دوس على أي حركة تعدّلها.</div>`;
+  S.wallets.forEach(w => {
+    const cs = (S.cashCounts || []).filter(c => cwid(c) === w.id).sort((a, b) => evKey(a) < evKey(b) ? 1 : -1);
+    if(!cs.length) return;
+    if(S.wallets.length > 1) body += `<div class="group-h">${w.icon} ${esc(w.name)}</div>`;
+    const now = countExpect(w.id);
+    if(now) body += `<div class="card" style="padding:12px"><b>من آخر جرد (${dayLabel(now.last.date)}) لحد دلوقتي</b>
+      <div class="row" style="padding:3px 0"><span>الجرد (كله)</span><b class="num">${fmt(now.last.total)}</b></div>${caBreak(now, w.id)}
+      <div class="row" style="padding:6px 0 0; border-top:1px solid var(--line); margin-top:4px"><b>المفروض في الخزنة دلوقتي</b><b class="num">${fmt(now.total)}</b></div>${caTxList(now, w.id)}</div>`;
+    cs.slice(0, 8).forEach(c => {
+      const ex = c.total != null ? countExpect(w.id, evKey(c)) : null;
+      if(!ex){ body += `<div class="card" style="padding:12px"><b>جرد ${dayLabel(c.date)}</b>: <span class="num">${fmt(c.total != null ? c.total : c.amount)}</span> <span class="muted">— مفيش جرد قبله نقارن بيه</span></div>`; return; }
+      const D = Math.round(c.total - ex.total);
+      body += `<div class="card" style="padding:12px"><div class="row"><b>جرد ${dayLabel(c.date)}</b><span class="tag ${Math.abs(D) <= 1 ? 'good' : D < 0 ? 'bad' : 'warn'}">${Math.abs(D) <= 1 ? 'مظبوط ✓' : D < 0 ? 'عجز ' + fmt(-D) : 'زيادة ' + fmt(D)}</span></div>
+        <div class="row" style="padding:3px 0"><span>الجرد اللي قبله (${dayLabel(ex.last.date)})</span><b class="num">${fmt(ex.last.total)}</b></div>${caBreak(ex, w.id)}
+        <div class="row" style="padding:6px 0 0; border-top:1px solid var(--line); margin-top:4px"><span>المفروض</span><b class="num">${fmt(ex.total)}</b></div>
+        <div class="row" style="padding:3px 0"><span>عدّيت${c.total - c.amount > 0.5 ? ` <span class="muted" style="font-size:11px">(منهم محجوز ${fmt(c.total - c.amount)})</span>` : ''}</span><b class="num">${fmt(c.total)}</b></div>${caTxList(ex, w.id)}</div>`;
+    });
+  });
+  openSheet('📒 حسبة الخزنة', body);
 }
 function load(){
   try{
@@ -3557,6 +3607,7 @@ function quickAdd(preset){
        <div class="muted" style="margin:-4px 0 10px">= <b class="num" data-qbase>${fmtQ(t.qty)}</b> ${BASES[baseOf(eit)].en} في الاستوك</div>`
     : Fd.num('qty', 'الكمية', t.qty);
   if(eit) body += `<div style="margin:-4px 0 10px"><button type="button" class="btn sm" data-act="moveBuy" data-id="${t.id}">↪ ده صنف تاني؟ انقله</button></div>`;
+  if(t && t.cashDiff) body += `<div style="margin:-4px 0 10px"><button type="button" class="btn sm" data-act="cashAudit">📒 ليه طلع الفرق ده؟ شوف الحسبة</button></div>`;
   if(t && t.grp){
     const g = S.tx.filter(x => x.grp === t.grp);
     if(g.length > 1) body += `<div class="note">🧾 جزء من فاتورة فيها <b class="num">${g.length}</b> حاجة بإجمالي <b class="num">${fmt(sum(g, x => x.amount))}</b> ج
@@ -4550,7 +4601,8 @@ function preCountHtml(t){
 }
 function cashCount(){
   const B = cashBalance(), multi = S.wallets.length > 1, resAll = Math.max(0, totalReserved());
-  const W = B.wallets.map(x => Object.assign({}, x, {res:reservedIn(x.w), total:x.value + reservedIn(x.w)}));
+  // المفروض في الخزنة: من آخر جرد (كله) + الدخل − اللي خرج — ولو الجرد اللي قبله قديم: الرصيد + المحجوز
+  const W = B.wallets.map(x => { const ex = countExpect(x.w.id), res = reservedIn(x.w); return Object.assign({}, x, {res, ex, total:ex ? ex.total : x.value + res}); });
   const resNote = resAll > 0 ? `<br>اكتب <b>كل</b> الفلوس حتى اللي شايلها للمواعيد — البرنامج هيطرح الـ <b class="num">${fmt(resAll)}</b> المحجوزين لوحده.` : '';
   let body;
   if(multi){
@@ -4560,6 +4612,7 @@ function cashCount(){
     const x = W[0], hint = B.known ? `حسب اللي متسجل المفروض معاك <b class="num">${fmt(x.total)}</b> ج${x.res > 0 ? ` (منهم <span class="num">${fmt(x.res)}</span> محجوزين للمواعيد)` : ''}.` : 'اجمع الكاش اللي معاك + اللي في البنك أو المحفظة (من غير فلوس التحويش لو حاططها لوحدها).';
     body = Fd.num('amount', 'معاك كام فلوس دلوقتي؟ (الكل)', '', 'autofocus', hint + resNote);
   }
+  if(B.known) body += `<button type="button" class="btn sm" style="margin:-4px 0 10px" data-act="cashAudit">📒 شوف الحسبة (جاي منين "المفروض")</button>`;
   body += Fd.text('note', 'ملاحظة (اختياري)', '') + Fd.foot('حفظ الرصيد');
   openSheet('جرد الفلوس', body, v => {
     // اللي اتكتب = الخزنة كلها؛ اللي بيتسجّل = بعد طرح المحجوز (عشان الرصيد يفضل "من غير المحجوز")
@@ -4571,15 +4624,17 @@ function cashCount(){
     if(neg && !confirm(`كتبت ${fmt(neg.total)} بس المحجوز للمواعيد ${fmt(neg.x.res)} — يعني اتصرف من المحجوز ${fmt(-neg.amount)}. أكمّل؟`)) return false;
     // الجرد اللي قبله لو اتعمل بالطريقة القديمة (من غير "total") مش مضمون إنه كان من غير المحجوز،
     // فما نقارنش بيه ولا نسجّل "مصاريف ما اتسجلتش" — الجرد الجديد بيظبط الرصيد وخلاص
-    const trusted = e => e.x.known && e.x.last && e.x.last.total != null;
-    const ts = Date.now(), short = entries.filter(e => trusted(e) && e.x.value - e.amount > 1), over = entries.filter(e => trusted(e) && e.amount - e.x.value > 1);
-    const shortSum = sum(short, e => e.x.value - e.amount), overSum = sum(over, e => e.amount - e.x.value);
+    // الفرق = اللي عدّيته (كله) − المفروض في الخزنة (كله) — من غير المحجوز خالص، عشان أي تغيير في حسبة المحجوز ما يطلعش "عجز" وهمي
+    const trusted = e => !!e.x.ex;
+    const dOf = e => Math.round(e.total - e.x.ex.total);
+    const ts = Date.now(), short = entries.filter(e => trusted(e) && dOf(e) < -1), over = entries.filter(e => trusted(e) && dOf(e) > 1);
+    const shortSum = sum(short, e => -dOf(e)), overSum = sum(over, e => dOf(e));
     S.cashCounts = S.cashCounts || [];
     entries.forEach((e, i) => {
       const c = {id:uid(), ts:ts + 10 + i, date:todayS(), amount:e.amount, total:e.total, walletId:e.x.w.id, note:v.note.trim()};
       S.cashCounts.push(c);
       // الفرق بيتسجّل لوحده على "فرق خزنة" (عجز أو زيادة)
-      if(trusted(e) && Math.abs(e.amount - e.x.value) > 1) S.tx.push(cdTx(c, e.x.w.id, e.amount - e.x.value));
+      if(trusted(e) && Math.abs(dOf(e)) > 1) S.tx.push(cdTx(c, e.x.w.id, dOf(e)));
     });
     save();
     const tot = sum(entries, e => e.total), free = sum(entries, e => e.amount), res = tot - free;
@@ -4937,6 +4992,7 @@ const ACT = {
   },
   shopSort:(d) => { S.settings.shopSort = d.v; save(); },
   sxAdd,
+  cashAudit,
   // اسمها بيبدأ بـ del عشان المسح يتعلّم عليه في المزامنة
   sxDel:(d) => ACT.delShopExtra(d),
   delShopExtra:(d) => { S.shopExtra = (S.shopExtra || []).filter(x => x.id !== d.id); save(); },

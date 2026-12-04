@@ -670,6 +670,37 @@ await test('قايمة الشراء: تضيف حاجة مش مقترحة (صنف
   assert.deepEqual(await ev(page, () => [S.shopExtra.length, estStock(byId(S.items, 'sb'))]), [0, 1]);
 });
 
+await test('جرد الخزنة ما بيطلّعش عجز وهمي لما المحجوز يتغيّر (حجز بتاريخ قديم): الفرق بيتحسب على الخزنة كلها، والقديم الغلط بيتصلّح', async page => {
+  let asked = 0; page.removeAllListeners('dialog'); page.on('dialog', d => { asked++; d.accept(); });
+  await ev(page, () => {
+    const D = s => Date.parse(s);
+    S.dues = S.dues || []; S.dues.push({ id: 'u', name: 'دودو', amount: 1000, date: '2026-12-01', repeat: 0 });
+    S.cashCounts.push({ id: 'k1', ts: D('2026-10-01T10:00:00'), date: '2026-10-01', amount: 1000, total: 1000 });
+    // شال 500 للميعاد بتاريخ قبل الجرد (الفلوس لسه في الخزنة) — ومصروف 100 بعد الجرد
+    S.tx.push({ id: 'r', ts: D('2026-10-05T10:00:00'), type: 'reserve', dueId: 'u', dueDate: '2026-12-01', amount: 500, date: '2026-09-30', note: '' },
+      { id: 'e', ts: D('2026-10-03T10:00:00'), type: 'exp', cat: 'food', amount: 100, date: '2026-10-03' });
+    save();
+  });
+  await ev(page, () => cashCount());
+  assert.match(await page.textContent('#sheetBody'), /المفروض معاك\s*900/);     // 1000 − 100 (الحجز مش بيطلّع فلوس)
+  await fill(page, 'amount', 900); await submit(page);
+  assert.equal(await ev(page, () => S.tx.filter(t => t.cashDiff).length), 0);   // قبل كده كان بيطلع عجز 500 وهمي
+  assert.equal(await ev(page, () => Math.round(cashBalance().value)), 400);   // رصيدك = 900 − 500 محجوز
+  // فرق قديم اتسجل غلط بالطريقة القديمة بيتصلّح، والعجز الحقيقي بيتسجّل صح
+  const r = await ev(page, () => {
+    const c = S.cashCounts.at(-1);
+    S.tx.push({ id: 'cd_' + c.id, ts: c.ts - 3, date: c.date, type: 'exp', cat: 'cashdiff', cashDiff: '-', amount: 500, note: 'فرق خزنة — عجز' });
+    S.cashCounts.push({ id: 'k3', ts: c.ts + 1000, date: c.date, amount: 300, total: 800 });   // عدّ 800 بعد شوية: عجز حقيقي 100
+    const n = cashDiffFix();
+    return { n, cd: S.tx.filter(t => t.cashDiff).map(t => [t.id, t.cashDiff, t.amount]) };
+  });
+  assert.deepEqual(r.cd, [['cd_k3', '-', 100]]);
+  await ev(page, () => cashAudit());
+  assert.match(await page.textContent('#sheetBody'), /عجز 100/);
+  assert.match(await page.textContent('#sheetBody'), /مظبوط/);
+  assert.equal(asked, 0);
+});
+
 await test('هدف لسه ما بدأش: مش بيتخصم من خطة الشهر لحد شهر البداية', async page => {
   await ev(page, () => { ACT.tab({ tab: 'goals' }); goalForm(); });
   await fill(page, 'name', 'عربية'); await fill(page, 'target', 120000);
