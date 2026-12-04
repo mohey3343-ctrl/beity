@@ -718,7 +718,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-06 · 12:30';
+const APP_VER = '2026-12-06 · 15:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -915,8 +915,9 @@ function cdTx(c, wid, diff){
 }
 /* المفروض في الخزنة (كلها، شامل المحجوز) = آخر جرد (كله) + الدخل − كل اللي خرج من بعده.
    الحجز للمواعيد مش بيطلّع فلوس من الخزنة، فمالوش دخل هنا — كده الفرق ما بيتأثرش لو المحجوز اتحسب من جديد. */
-function countExpect(wid, beforeKey){
-  const cs = (S.cashCounts || []).filter(c => cwid(c) === wid && (!beforeKey || evKey(c) < beforeKey)).sort((a, b) => evKey(a) < evKey(b) ? -1 : 1);
+function countExpect(wid, beforeKey, anchorBefore){
+  const ak = anchorBefore || beforeKey;
+  const cs = (S.cashCounts || []).filter(c => cwid(c) === wid && (!ak || evKey(c) < ak)).sort((a, b) => evKey(a) < evKey(b) ? -1 : 1);
   const last = cs[cs.length - 1]; if(!last || last.total == null) return null;
   const lk = evKey(last);
   const T = S.tx.filter(t => { const k = evKey(t); return k > lk && (!beforeKey || k < beforeKey) && t.type !== 'reserve' && !t.cashDiff && walletFlow(t, wid) !== 0; })
@@ -937,8 +938,11 @@ function cashDiffFix(){
     const cs = (S.cashCounts || []).filter(c => cwid(c) === w.id).sort((a, b) => evKey(a) < evKey(b) ? -1 : 1);
     for(let i = 1; i < cs.length; i++){
       const c = cs[i]; if(c.total == null) continue;
-      const ex = countExpect(w.id, evKey(c)); if(!ex) continue;            // الجرد اللي قبله قديم (من غير الخزنة كلها) — ما نقارنش
-      const D = Math.round(c.total - ex.total), have = diffTxOf(c, w.id);
+      // عدّيت كذا مرة في نفس اليوم: الفرق بيتحسب مرة واحدة على آخر عدّة في اليوم (قصاد آخر جرد في يوم قبله) — والعدّات اللي قبلها في اليوم ملهاش فرق
+      const later = cs[i + 1] && cs[i + 1].date === c.date;
+      const ex = later ? null : countExpect(w.id, evKey(c), c.date + '|');
+      if(!ex && !later) continue;                                           // الجرد اللي قبله قديم (من غير الخزنة كلها) — ما نقارنش
+      const D = later ? 0 : Math.round(c.total - ex.total), have = diffTxOf(c, w.id);
       if(Math.abs(D) <= 1){
         if(have.length){ const ids = new Set(have.map(t => t.id)); S.tx = S.tx.filter(t => !ids.has(t.id)); tombAdd(S, [...ids]); ch++; }
         continue;
@@ -968,7 +972,7 @@ function caTxList(ex, wid){
    حركة اتسجلت بعد الجرد اللي قبله بتاريخ قبله (فمش محسوبة)، التزام ميعاده عدّى وما اتسجلش، أيام من غير ولا مصروف،
    حاجة بتتكرر كل يوم ناقصة في يوم، دخل يمكن نزل في البنك، ومع الزيادة: حاجة متسجلة مرتين أو مبلغها قريب من الفرق */
 function diffHints(c, wid){
-  const ex = countExpect(wid, evKey(c)); if(!ex) return null;
+  const ex = countExpect(wid, evKey(c), c.date + '|'); if(!ex) return null;
   const p = ex.last, D = Math.round(c.total - ex.total), out = [];
   const fl = t => walletFlow(t, wid), lbl = t => esc(mvLabel(t)), amt = t => `<b class="num">${fmt(Math.abs(fl(t)))}</b>`;
   const row = (t, extra) => `<div class="row" style="padding:4px 0; font-size:12.5px; cursor:pointer" data-act="editTx" data-id="${t.id}"><span>${dayLabel(t.date)} · ${lbl(t)}${extra ? ` <span class="muted">${extra}</span>` : ''}</span>${amt(t)}</div>`;
@@ -1028,12 +1032,27 @@ function cashAudit(){
     const cs = (S.cashCounts || []).filter(c => cwid(c) === w.id).sort((a, b) => evKey(a) < evKey(b) ? 1 : -1);
     if(!cs.length) return;
     if(S.wallets.length > 1) body += `<div class="group-h">${w.icon} ${esc(w.name)}</div>`;
+    // تراكمي: من أول جرد للخزنة كلها لحد دلوقتي — كل الدخل وكل اللي خرج وصافي فرق الخزنة
+    const f0 = cs.slice().reverse().find(c => c.total != null);
+    if(f0){
+      const fk = evKey(f0), T = S.tx.filter(t => evKey(t) > fk && t.type !== 'reserve' && walletFlow(t, w.id) !== 0);
+      const inn = sum(T.filter(t => !t.cashDiff && walletFlow(t, w.id) > 0), t => walletFlow(t, w.id)), out = -sum(T.filter(t => !t.cashDiff && walletFlow(t, w.id) < 0), t => walletFlow(t, w.id));
+      const cd = sum(T.filter(t => t.cashDiff), t => walletFlow(t, w.id)), now = f0.total + inn - out + cd;
+      body += `<div class="card" style="padding:12px" data-l="caCum"><b>تراكمي من أول جرد (${dayLabel(f0.date)})</b>
+        <div class="row" style="padding:3px 0"><span>أول جرد</span><b class="num">${fmt(f0.total)}</b></div>
+        <div class="row" style="padding:3px 0"><span>+ كل الدخل</span><b class="num pos">${fmt(inn)}</b></div>
+        <div class="row" style="padding:3px 0"><span>− كل اللي خرج</span><b class="num">${fmt(out)}</b></div>
+        <div class="row" style="padding:3px 0"><span>${cd < 0 ? '−' : '+'} صافي فرق الخزنة (${cd < 0 ? 'عجز' : 'زيادة'})</span><b class="num ${cd < -1 ? 'neg' : ''}">${fmt(Math.abs(cd))}</b></div>
+        <div class="row" style="padding:6px 0 0; border-top:1px solid var(--line); margin-top:4px"><b>= الخزنة دلوقتي (كلها)</b><b class="num">${fmt(now)}</b></div></div>`;
+    }
     const now = countExpect(w.id);
     if(now) body += `<div class="card" style="padding:12px"><b>من آخر جرد (${dayLabel(now.last.date)}) لحد دلوقتي</b>
       <div class="row" style="padding:3px 0"><span>الجرد (كله)</span><b class="num">${fmt(now.last.total)}</b></div>${caBreak(now, w.id)}
       <div class="row" style="padding:6px 0 0; border-top:1px solid var(--line); margin-top:4px"><b>المفروض في الخزنة دلوقتي</b><b class="num">${fmt(now.total)}</b></div>${caTxList(now, w.id)}</div>`;
     cs.slice(0, 8).forEach(c => {
-      const ex = c.total != null ? countExpect(w.id, evKey(c)) : null;
+      const sameDayLater = cs.some(x => x.date === c.date && evKey(x) > evKey(c));
+      if(sameDayLater && c.total != null){ body += `<div class="card" style="padding:10px 12px"><b>جرد ${dayLabel(c.date)}</b> <span class="num">${fmt(c.total)}</span> <span class="muted">— عدّيت تاني بعده في نفس اليوم، فالفرق محسوب على آخر عدّة</span></div>`; return; }
+      const ex = c.total != null ? countExpect(w.id, evKey(c), c.date + '|') : null;
       if(!ex){ body += `<div class="card" style="padding:12px"><b>جرد ${dayLabel(c.date)}</b>: <span class="num">${fmt(c.total != null ? c.total : c.amount)}</span> <span class="muted">— مفيش جرد قبله نقارن بيه</span></div>`; return; }
       const D = Math.round(c.total - ex.total);
       body += `<div class="card" style="padding:12px"><div class="row"><b>جرد ${dayLabel(c.date)}</b><span class="tag ${Math.abs(D) <= 1 ? 'good' : D < 0 ? 'bad' : 'warn'}">${Math.abs(D) <= 1 ? 'مظبوط ✓' : D < 0 ? 'عجز ' + fmt(-D) : 'زيادة ' + fmt(D)}</span></div>
@@ -4731,12 +4750,13 @@ function cashCount(){
     entries.forEach((e, i) => {
       const c = {id:uid(), ts:ts + 10 + i, date:todayS(), amount:e.amount, total:e.total, walletId:e.x.w.id, note:v.note.trim()};
       S.cashCounts.push(c);
-      // الفرق بيتسجّل لوحده على "فرق خزنة" (عجز أو زيادة)
-      if(trusted(e) && Math.abs(dOf(e)) > 1) S.tx.push(cdTx(c, e.x.w.id, dOf(e)));
     });
+    // الفرق بيتسجّل لوحده على "فرق خزنة" (عجز أو زيادة) — ولو عدّيت النهارده قبل كده، بيتجمّع في فرق واحد لليوم
+    cashDiffFix();
     save();
     const tot = sum(entries, e => e.total), free = sum(entries, e => e.amount), res = tot - free;
-    if(over.length || short.length) toast([short.length ? `عجز ${fmt(shortSum)}` : '', over.length ? `زيادة ${fmt(overSum)}` : ''].filter(Boolean).join(' · ') + ' ج — اتسجّل على "فرق خزنة"', false, 6000);
+    const dayNet = sum(S.tx.filter(t => t.cashDiff && t.date === todayS()), t => t.type === 'inc' ? t.amount : -t.amount), again = (S.cashCounts || []).filter(c => c.date === todayS()).length > entries.length;
+    if(over.length || short.length) toast([short.length ? `عجز ${fmt(shortSum)}` : '', over.length ? `زيادة ${fmt(overSum)}` : ''].filter(Boolean).join(' · ') + ' ج عن آخر عدّة' + (again ? ` — فرق النهارده كله ${Math.abs(dayNet) <= 1 ? 'صفر ✓' : (dayNet < 0 ? 'عجز ' : 'زيادة ') + fmt(Math.abs(dayNet))}` : '') + ' — على "فرق خزنة"', false, 7000);
     else if(!short.length) toast(res > 0.5 ? `اتسجّل ✔ في الخزنة ${fmt(tot)} — منهم ${fmt(res)} محجوز للمواعيد، ورصيدك ${fmt(free)}` : 'اتسجّل الرصيد ✔', false, res > 0.5 ? 6000 : 0);
   });
 }

@@ -616,17 +616,23 @@ await test('أصناف متسجلة مرتين باسمين ("ارز ابيض" �
   assert.equal(await ev(page, () => S.items.filter(i => /ابيض/.test(i.name)).length), 1);
 });
 
-await test('فرق خزنة: أي فرق في جرد الفلوس بيتسجّل لوحده (عجز = مصروف، زيادة = دخل) من غير ما يسأل، والرصيد زي ما عدّيته', async page => {
+await test('فرق خزنة: أي فرق في جرد الفلوس بيتسجّل لوحده (عجز = مصروف، زيادة = دخل) من غير ما يسأل، وعدّة تانية في نفس اليوم بتتجمّع في فرق واحد', async page => {
   let asked = 0; page.removeAllListeners('dialog'); page.on('dialog', d => { asked++; d.accept(); });
   const count = async amt => { await ev(page, () => cashCount()); await fill(page, 'amount', amt); await submit(page); };
+  const cd = () => ev(page, () => S.tx.filter(t => t.cashDiff).map(t => [t.date, t.type, t.cat, t.cashDiff, t.amount, t.note]));
   await ev(page, () => { S.cashCounts.push({ id: 'c0', ts: Date.parse('2026-10-08T10:00:00'), date: '2026-10-08', amount: 1000, total: 1000 }); save(); });
   await count(1219);
+  assert.deepEqual(await cd(), [['2026-10-09', 'inc', 'cashdiff', '+', 219, 'فرق خزنة — زيادة']]);
+  // عدّ تاني النهارده وطلع 1000: فرق النهارده كله صفر → مفيش حركة
   await count(1000);
+  assert.deepEqual(await cd(), []);
+  assert.match(await page.textContent('#toast'), /فرق النهارده كله صفر/);
+  // بكرة: 900 → عجز 100 (قصاد آخر عدّة امبارح)
+  await page.clock.fastForward('24:00:00');
+  await count(900);
+  assert.deepEqual(await cd(), [['2026-10-10', 'exp', 'cashdiff', '-', 100, 'فرق خزنة — عجز']]);
+  assert.equal(await ev(page, () => Math.round(cashBalance().value)), 900);
   assert.equal(asked, 0);
-  assert.deepEqual(await ev(page, () => S.tx.map(t => [t.type, t.cat, t.cashDiff, t.amount, t.note])),
-    [['inc', 'cashdiff', '+', 219, 'فرق خزنة — زيادة'], ['exp', 'cashdiff', '-', 219, 'فرق خزنة — عجز']]);
-  assert.equal(await ev(page, () => Math.round(cashBalance().value)), 1000);
-  assert.match(await page.textContent('#toast'), /عجز 219 ج — اتسجّل على "فرق خزنة"/);
   assert.equal(await ev(page, () => catOf('cashdiff').name), 'فرق خزنة');
 });
 
@@ -697,7 +703,7 @@ await test('جرد الخزنة ما بيطلّعش عجز وهمي لما ال�
   assert.deepEqual(r.cd, [['cd_k3', '-', 100]]);
   await ev(page, () => cashAudit());
   assert.match(await page.textContent('#sheetBody'), /عجز 100/);
-  assert.match(await page.textContent('#sheetBody'), /مظبوط/);
+  assert.match(await page.textContent('#sheetBody'), /عدّيت تاني بعده في نفس اليوم/);
   assert.equal(asked, 0);
 });
 
