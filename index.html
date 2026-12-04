@@ -716,7 +716,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-05 · 12:00';
+const APP_VER = '2026-12-05 · 16:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -961,6 +961,65 @@ function caTxList(ex, wid){
   return `<details style="margin-top:6px"><summary class="muted" style="cursor:pointer">كل الحركات (${ex.T.length})</summary>
     ${ex.T.slice().reverse().map(t => `<div class="row" style="padding:4px 0; border-bottom:1px solid var(--line); font-size:12.5px; cursor:pointer" data-act="editTx" data-id="${t.id}"><span>${dayLabel(t.date)} · ${esc(txLabel(t) || txInfo(t).title)}</span><b class="num ${walletFlow(t, wid) > 0 ? 'pos' : ''}">${walletFlow(t, wid) > 0 ? '+' : '−'}${fmt(Math.abs(walletFlow(t, wid)))}</b></div>`).join('')}</details>`;
 }
+/* ===== 🔎 ساعدني ألاقي الفرق =====
+   مش بنعرف المصروف اللي ما اتسجلش، بس بنوريك الأماكن اللي غالبًا فيها الغلطة ما بين الجردين:
+   حركة اتسجلت بعد الجرد اللي قبله بتاريخ قبله (فمش محسوبة)، التزام ميعاده عدّى وما اتسجلش، أيام من غير ولا مصروف،
+   حاجة بتتكرر كل يوم ناقصة في يوم، دخل يمكن نزل في البنك، ومع الزيادة: حاجة متسجلة مرتين أو مبلغها قريب من الفرق */
+function diffHints(c, wid){
+  const ex = countExpect(wid, evKey(c)); if(!ex) return null;
+  const p = ex.last, D = Math.round(c.total - ex.total), out = [];
+  const fl = t => walletFlow(t, wid), lbl = t => esc(txLabel(t) || txInfo(t).title), amt = t => `<b class="num">${fmt(Math.abs(fl(t)))}</b>`;
+  const row = (t, extra) => `<div class="row" style="padding:4px 0; font-size:12.5px; cursor:pointer" data-act="editTx" data-id="${t.id}"><span>${dayLabel(t.date)} · ${lbl(t)}${extra ? ` <span class="muted">${extra}</span>` : ''}</span>${amt(t)}</div>`;
+  // ١) اتسجلت ما بين الجردين بس بتاريخ قبل الجرد اللي قبله → البرنامج فاكرها اتصرفت قبله ومش بيخصمها
+  const pk = evKey(p), early = S.tx.filter(t => t.type !== 'reserve' && !t.cashDiff && fl(t) !== 0 && t.ts > p.ts && t.ts < c.ts && evKey(t) < pk);
+  if(early.length) out.push(['📅 اتسجلت بعد جرد ' + dayLabel(p.date) + ' بس بتاريخ قبله — مش محسوبة في الفترة دي', `لو اتصرفت فعلًا بعد الجرد ده، غيّر تاريخها${D < 0 ? ` (مجموعها <span class="num">${fmt(-sum(early, fl))}</span>)` : ''}.`, early.slice(0, 8).map(t => row(t, 'اتسجلت ' + dayLabel(ds(new Date(t.ts))))).join('')]);
+  // ٢) اتسجلت قبل الجرد ده بتاريخ بعده (أو العكس) — بتتحسب في الفترة الغلط
+  const late = S.tx.filter(t => t.type !== 'reserve' && !t.cashDiff && fl(t) !== 0 && t.ts < c.ts && evKey(t) > evKey(c) && t.date > c.date);
+  if(late.length) out.push(['📅 اتسجلت قبل الجرد بتاريخ بعده', 'محسوبة بعد الجرد، مع إنك سجلتها قبله.', late.slice(0, 8).map(t => row(t)).join('')]);
+  // ٣) التزامات ميعادها جه ما بين الجردين ولسه ما اتسجلتش
+  const miss = [];
+  [periodOf(p.date), periodOf(c.date)].filter((x, i, a) => i === 0 || pKey(x) !== pKey(a[0])).forEach(per => {
+    S.bills.filter(b => !b.off && walletOf({walletId:b.walletId}) === wid).forEach(b => { const d = billDueIn(b, per); if(d && d > p.date && d <= c.date && !billPaidT(b, per).length) miss.push(`${esc(b.name)} <span class="muted">(ميعادها ${dayLabel(d)})</span> <b class="num">${fmt(b.amount || 0)}</b>`); });
+  });
+  if(miss.length) out.push(['📋 التزامات ميعادها جه ولسه متعلّمة "ما اتدفعتش"', 'لو دفعتها، دوس "دفعت" عليها من الرئيسية أو الالتزامات.', miss.map(x => `<div style="padding:3px 0; font-size:12.5px">${x}</div>`).join('')]);
+  // ٤) أيام من غير ولا مصروف
+  const days = []; for(let d = addDays(p.date, 1); d <= c.date && days.length < 40; d = addDays(d, 1)) days.push(d);
+  const withExp = new Set(ex.T.filter(t => t.type === 'exp').map(t => t.date)), empty = days.filter(d => !withExp.has(d) && d !== c.date);
+  if(empty.length) out.push(['🗓️ أيام من غير ولا مصروف', 'ما صرفتش فيها فعلًا؟', `<div style="font-size:12.5px; line-height:1.9">${empty.map(dayLabel).join(' · ')}</div>`]);
+  // ٥) حاجة بتتكرر كل يوم تقريبًا (مواصلات، عيش…) ناقصة في أيام من الفترة
+  const look = S.tx.filter(t => t.type === 'exp' && walletOf(t) === wid && t.date >= addDays(c.date, -45) && t.date <= c.date);
+  const byL = {}; look.forEach(t => { const k = normAr(txLabel(t)); if(!k) return; (byL[k] = byL[k] || {n:txLabel(t), days:new Set()}).days.add(t.date); });
+  const span = Math.max(1, new Set(look.map(t => t.date)).size);
+  const habits = Object.values(byL).filter(h => h.days.size >= 6 && h.days.size / span >= 0.5)
+    .map(h => ({h, miss:days.filter(d => d !== c.date && withExp.has(d) && !h.days.has(d))})).filter(x => x.miss.length).slice(0, 3);
+  if(habits.length) out.push(['🔁 حاجات بتتكرر عندك ناقصة في أيام', 'في الأيام دي سجلت مصاريف تانية بس ما سجلتش دي.', habits.map(x => `<div style="padding:3px 0; font-size:12.5px"><b>${esc(x.h.n)}</b>: ${x.miss.map(dayLabel).join(' · ')}</div>`).join('')]);
+  // ٦) دخل ما بين الجردين — اتأكد إنه دخل الخزنة دي فعلًا
+  const inc = ex.T.filter(t => t.type === 'inc');
+  if(inc.length && D < 0) out.push(['💰 دخل متسجل في الخزنة دي', 'لو نزل في البنك أو محفظة تانية، غيّر المحفظة أو اعمل تحويل — وإلا البرنامج فاكره معاك.', inc.map(t => row(t)).join('')]);
+  // ٧) زيادة: حاجة متسجلة مرتين، أو مبلغها قريب من الفرق
+  if(D > 0){
+    const outT = ex.T.filter(t => fl(t) < 0), seen = {}, dup = [];
+    outT.forEach(t => { const k = t.date + '|' + Math.round(t.amount) + '|' + normAr(txLabel(t)); if(seen[k]) dup.push(t); else seen[k] = 1; });
+    if(dup.length) out.push(['👯 متسجلة مرتين؟', 'نفس المبلغ ونفس الاسم في نفس اليوم.', dup.map(t => row(t)).join('')]);
+    const near = outT.filter(t => Math.abs(t.amount - D) <= Math.max(3, D * 0.03));
+    if(near.length) out.push(['🎯 مبلغها قريب من الفرق', 'يمكن اتسجلت ومااتصرفتش، أو اتصرفت من مكان تاني.', near.map(t => row(t)).join('')]);
+  }
+  // ٨) عجز: مصروف مكتوب بصفر ناقص (57 بدل 570)
+  if(D < 0){
+    const typo = ex.T.filter(t => fl(t) < 0 && Math.abs(t.amount * 9 + D) <= Math.max(3, -D * 0.03));
+    if(typo.length) out.push(['✏️ يمكن ناقصها صفر؟', `لو المبلغ الحقيقي ×10 الفرق يقفل.`, typo.map(t => row(t)).join('')]);
+  }
+  return {D, p, out};
+}
+function diffHelp(cid){
+  const c = byId(S.cashCounts || [], cid); if(!c) return;
+  const H = diffHints(c, cwid(c)); if(!H) return;
+  let body = `<div class="note" style="margin-top:0">جرد ${dayLabel(c.date)}: ${H.D < 0 ? `ناقص <b class="num">${fmt(-H.D)}</b>` : `زيادة <b class="num">${fmt(H.D)}</b>`} عن المفروض، من جرد ${dayLabel(H.p.date)}.</div>`;
+  body += H.out.length ? H.out.map(([t, sub, html]) => `<div class="card" style="padding:12px"><b>${t}</b><div class="muted" style="font-size:12px; margin:2px 0 6px">${sub}</div>${html}</div>`).join('')
+    : `<div class="muted" style="line-height:1.8">ما لقيتش حاجة واضحة. اتأكد إنك عدّيت كل الفلوس (حتى المحجوزة في ظرف لوحده)، وإن جرد ${dayLabel(H.p.date)} نفسه كان صح.</div>`;
+  body += `<div class="muted" style="font-size:12px; margin-top:6px; line-height:1.7">لو لقيت الغلطة وصلحتها، الفرق بيتحسب من جديد لوحده.</div>`;
+  openSheet('🔎 دوّر على الفرق', body);
+}
 function cashAudit(){
   let body = `<div class="muted" style="line-height:1.8; margin-bottom:8px">المفروض في الخزنة = الجرد اللي قبله (كله، شامل المحجوز) + الدخل − كل اللي خرج. الحجز للمواعيد مش بيطلّع فلوس من الخزنة فمش داخل في الحسبة. دوس على أي حركة تعدّلها.</div>`;
   S.wallets.forEach(w => {
@@ -978,7 +1037,8 @@ function cashAudit(){
       body += `<div class="card" style="padding:12px"><div class="row"><b>جرد ${dayLabel(c.date)}</b><span class="tag ${Math.abs(D) <= 1 ? 'good' : D < 0 ? 'bad' : 'warn'}">${Math.abs(D) <= 1 ? 'مظبوط ✓' : D < 0 ? 'عجز ' + fmt(-D) : 'زيادة ' + fmt(D)}</span></div>
         <div class="row" style="padding:3px 0"><span>الجرد اللي قبله (${dayLabel(ex.last.date)})</span><b class="num">${fmt(ex.last.total)}</b></div>${caBreak(ex, w.id)}
         <div class="row" style="padding:6px 0 0; border-top:1px solid var(--line); margin-top:4px"><span>المفروض</span><b class="num">${fmt(ex.total)}</b></div>
-        <div class="row" style="padding:3px 0"><span>عدّيت${c.total - c.amount > 0.5 ? ` <span class="muted" style="font-size:11px">(منهم محجوز ${fmt(c.total - c.amount)})</span>` : ''}</span><b class="num">${fmt(c.total)}</b></div>${caTxList(ex, w.id)}</div>`;
+        <div class="row" style="padding:3px 0"><span>عدّيت${c.total - c.amount > 0.5 ? ` <span class="muted" style="font-size:11px">(منهم محجوز ${fmt(c.total - c.amount)})</span>` : ''}</span><b class="num">${fmt(c.total)}</b></div>${caTxList(ex, w.id)}
+        ${Math.abs(D) > 1 ? `<button type="button" class="btn sm" style="margin-top:8px" data-act="diffHelp" data-id="${c.id}">🔎 ساعدني ألاقي الفرق</button>` : ''}</div>`;
     });
   });
   openSheet('📒 حسبة الخزنة', body);
@@ -3607,7 +3667,8 @@ function quickAdd(preset){
        <div class="muted" style="margin:-4px 0 10px">= <b class="num" data-qbase>${fmtQ(t.qty)}</b> ${BASES[baseOf(eit)].en} في الاستوك</div>`
     : Fd.num('qty', 'الكمية', t.qty);
   if(eit) body += `<div style="margin:-4px 0 10px"><button type="button" class="btn sm" data-act="moveBuy" data-id="${t.id}">↪ ده صنف تاني؟ انقله</button></div>`;
-  if(t && t.cashDiff) body += `<div style="margin:-4px 0 10px"><button type="button" class="btn sm" data-act="cashAudit">📒 ليه طلع الفرق ده؟ شوف الحسبة</button></div>`;
+  if(t && t.cashDiff){ const cc = (S.cashCounts || []).find(c => t.id === 'cd_' + c.id || (c.date === t.date && c.ts > t.ts && c.ts - t.ts < 60000));
+    body += `<div class="btns" style="margin:-4px 0 10px">${cc ? `<button type="button" class="btn sm" data-act="diffHelp" data-id="${cc.id}">🔎 ساعدني ألاقي الفرق</button>` : ''}<button type="button" class="btn sm" data-act="cashAudit">📒 الحسبة</button></div>`; }
   if(t && t.grp){
     const g = S.tx.filter(x => x.grp === t.grp);
     if(g.length > 1) body += `<div class="note">🧾 جزء من فاتورة فيها <b class="num">${g.length}</b> حاجة بإجمالي <b class="num">${fmt(sum(g, x => x.amount))}</b> ج
@@ -4993,6 +5054,7 @@ const ACT = {
   shopSort:(d) => { S.settings.shopSort = d.v; save(); },
   sxAdd,
   cashAudit,
+  diffHelp:(d) => diffHelp(d.id),
   // اسمها بيبدأ بـ del عشان المسح يتعلّم عليه في المزامنة
   sxDel:(d) => ACT.delShopExtra(d),
   delShopExtra:(d) => { S.shopExtra = (S.shopExtra || []).filter(x => x.id !== d.id); save(); },

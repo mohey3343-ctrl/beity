@@ -701,6 +701,30 @@ await test('جرد الخزنة ما بيطلّعش عجز وهمي لما ال�
   assert.equal(asked, 0);
 });
 
+await test('🔎 ساعدني ألاقي الفرق: حركة بتاريخ قبل الجرد اللي قبله، التزام ما اتسجلش، أيام فاضية، حاجة يومية ناقصة', async page => {
+  const r = await ev(page, () => {
+    const D = s => Date.parse(s), dd = d => '2026-10-' + String(d).padStart(2, '0');
+    S.bills.push({ id: 'g', name: 'غاز', amount: 126, dueDay: 5 });
+    S.cashCounts.push({ id: 'k1', ts: D('2026-10-01T22:00:00'), date: '2026-10-01', amount: 2000, total: 2000 });
+    // مواصلات كل يوم من 20 سبتمبر — وناقصة يوم 5
+    for(let d = 20; d <= 30; d++) S.tx.push({ id: 'm9' + d, ts: D('2026-09-' + d + 'T09:00:00'), type: 'exp', cat: 'transport', amount: 20, date: '2026-09-' + d, note: 'مواصلات' });
+    [2, 3, 4, 6].forEach(d => S.tx.push({ id: 'm' + d, ts: D(dd(d) + 'T09:00:00'), type: 'exp', cat: 'transport', amount: 20, date: dd(d), note: 'مواصلات' }));
+    S.tx.push({ id: 'x5', ts: D(dd(5) + 'T13:00:00'), type: 'exp', cat: 'food', amount: 60, date: dd(5), note: 'غدا' });
+    // اتسجلت يوم 3 بس بتاريخ 30 سبتمبر (قبل الجرد) — 450
+    S.tx.push({ id: 'old', ts: D(dd(3) + 'T20:00:00'), type: 'exp', cat: 'house', amount: 450, date: '2026-09-30', note: 'سوق' });
+    S.cashCounts.push({ id: 'k2', ts: D(dd(8) + 'T22:00:00'), date: dd(8), amount: 1000, total: 1000 });
+    save(); EPOCH++;
+    const H = diffHints(byId(S.cashCounts, 'k2'), 'w_main');
+    return { D: H.D, titles: H.out.map(x => x[0].split(' ')[0]), txt: H.out.map(x => x[2]).join(' ').replace(/<[^>]+>/g, ' ') };
+  });
+  assert.equal(r.D, -860);   // المفروض 2000 − (4 مواصلات × 20 + غدا 60) = 1860، وعدّ 1000
+  assert.deepEqual(r.titles, ['📅', '📋', '🗓️', '🔁']);
+  assert.match(r.txt, /سوق/); assert.match(r.txt, /غاز/); assert.match(r.txt, /مواصلات/);
+  await ev(page, () => cashAudit());
+  await page.click('[data-act="diffHelp"][data-id="k2"]');
+  assert.match(await page.textContent('#sheetBody'), /ناقص\s*860/);
+});
+
 await test('هدف لسه ما بدأش: مش بيتخصم من خطة الشهر لحد شهر البداية', async page => {
   await ev(page, () => { ACT.tab({ tab: 'goals' }); goalForm(); });
   await fill(page, 'name', 'عربية'); await fill(page, 'target', 120000);
