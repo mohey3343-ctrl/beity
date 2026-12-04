@@ -271,7 +271,9 @@
   .hero-mini{display:flex; flex-wrap:wrap; gap:6px 14px; justify-content:space-between; font-size:12.5px; color:var(--soft); cursor:pointer;}
   .hero-mini b{color:var(--ink); font-size:15px; margin-inline-start:4px;}
   .tbl tr.shop-grp td{background:rgba(255,255,255,.06); padding-top:10px; font-size:13.5px;}
-  #jardForm.only-empty .jard-row.filled{display:none}
+  #jardForm.only-empty .jard-row.filled, #jardForm.only-empty .jard-row.done{display:none}
+  #jardForm.only-empty [data-g].all-done{display:none}
+  .jard-row.done .nm::after{content:' ✓ اتجرد'; font-size:11px; color:var(--good); font-weight:600;}
   .jard-row:not(.filled) input[data-item]{border-color:rgba(255,200,80,.45)}
   .jsum{font-size:11.5px; color:var(--soft); min-width:0}
   .shop-acts{display:flex; gap:4px; flex-wrap:wrap; margin-top:4px}
@@ -712,7 +714,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-11-30 · 16:00';
+const APP_VER = '2026-12-04 · 12:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -2403,9 +2405,22 @@ function jardUnitSel(it, u, attrs){
 /* مسودة الجرد: اللي بتكتبه بيتحفظ على الموبايل أول بأول، فلو خرجت من الصفحة أو جالك تليفون
    ترجع تلاقيه زي ما هو. بيتسجّل فعلًا بس لما تدوس "احفظ الجرد". */
 function jardDraft(){ try{ return JSON.parse(localStorage.getItem(JDRAFT_KEY) || '{}') || {}; }catch(e){ return {}; } }
+/* اتجرد = متكتب في الجرد اللي لسه ما اتحفظش، أو اتسجّله جرد النهاردة (أو آخر 6 ساعات لو عدّى نص الليل) */
+const countedRecently = it => { const cs = itemCounts(it), c = cs[cs.length - 1]; return !!c && (c.date === todayS() || (tsOk(c) && Date.now() - c.ts < 6 * 3600e3)); };
+/* "اللي لسه ما اتجردش": بيخبّي المجموعة كلها لو كل أصنافها اتجردت، وبيحدّث العدد */
+function jardEmptyApply(){
+  const f = $('#jardForm'); if(!f) return;
+  let left = 0;
+  f.querySelectorAll('[data-g]').forEach(g => {
+    const rows = [...g.querySelectorAll('.jard-row')], open = rows.filter(r => !r.classList.contains('filled') && !r.classList.contains('done'));
+    g.classList.toggle('all-done', !open.length); left += open.length;
+  });
+  const n = $('[data-l="jardLeft"]'); if(n) n.textContent = `(${left})`;
+}
 function jardRowMark(inp){
   const row = inp.closest('.jard-row'); if(!row) return;
   row.classList.toggle('filled', inp.value.trim() !== '');
+  jardEmptyApply();
   const sm = row.querySelector('.jsum'); if(sm) sm.textContent = inp.value.includes('+') && num(inp.value) ? '= ' + fmtQ(num(inp.value)) : '';
 }
 function jardDraftSave(){
@@ -2470,7 +2485,7 @@ function jardHtml(){
     <div class="card${JARD_ONLY_EMPTY ? ' only-empty' : ''}" id="jardForm">
     ${searchBox('jard')}
     <div class="muted" style="margin:-2px 0 8px; font-size:12.5px; line-height:1.7">💡 لقيت حتة هنا وحتة هناك؟ اكتب <b>0.03+0.1</b> والبرنامج يجمعهم.
-      <button type="button" class="chip ${JARD_ONLY_EMPTY ? 'on' : ''}" data-act="jardOnlyEmpty" style="margin-inline-start:4px">👀 اللي لسه ما اتجردش بس</button></div>`;
+      <button type="button" class="chip ${JARD_ONLY_EMPTY ? 'on' : ''}" data-act="jardOnlyEmpty" style="margin-inline-start:4px">👀 اللي لسه ما اتجردش بس <span class="num" data-l="jardLeft">(${S.items.filter(it => !jd[it.id] && !countedRecently(it)).length})</span></button></div>`;
   groupsOf().forEach(g => {
     const its = S.items.filter(it => (it.group || 'تاني') === g);
     h += `<div data-g="${esc(g)}" ${hideIf(!its.some(it => qHit('jard', it)))}><div class="group-h">${esc(g)}</div>`;
@@ -2478,12 +2493,13 @@ function jardHtml(){
       const dr = jd[it.id], u = dr && dr.u ? dr.u : jv;
       const e = estStock(it), f = jardF(it, u);
       const conv = hasPack(it) && !(baseOf(it) === 'PCS' && it.pf === 1) ? `1 ${esc(it.pu)} = <span dir="ltr" style="unicode-bidi:isolate">${fmtQ(it.pf)} ${BASES[baseOf(it)].en}</span>` : '';
-      h += `<div class="jard-row${dr ? ' filled' : ''}" data-nm="${esc(it.name)}" ${hideIf(!qHit('jard', it))}><div class="nm" data-act="itemForm" data-id="${it.id}" style="cursor:pointer">${esc(it.name)} <span class="ed" aria-label="تعديل">✏️</span><small>${conv}${e != null ? `${conv ? ' · ' : ''}متوقع <span data-est>${fmtQ(e / f)}</span>` : ''}</small></div>
+      h += `<div class="jard-row${dr ? ' filled' : ''}${!dr && countedRecently(it) ? ' done' : ''}" data-nm="${esc(it.name)}" ${hideIf(!qHit('jard', it))}><div class="nm" data-act="itemForm" data-id="${it.id}" style="cursor:pointer">${esc(it.name)} <span class="ed" aria-label="تعديل">✏️</span><small>${conv}${e != null ? `${conv ? ' · ' : ''}متوقع <span data-est>${fmtQ(e / f)}</span>` : ''}</small></div>
         ${jardUnitSel(it, u, `data-junit="${it.id}"`)}
         <input data-item="${it.id}" inputmode="decimal" value="${dr ? esc(dr.v) : ''}" placeholder="${e != null ? fmtQ(e / f) : '—'}">${dr && String(dr.v).includes('+') ? `<span class="jsum">= ${fmtQ(num(dr.v))}</span>` : '<span class="jsum"></span>'}</div>`;
     });
     h += `</div>`;
   });
+  setTimeout(jardEmptyApply, 0);
   return h + `</div><button class="btn primary block" data-act="saveJard" style="padding:13px; margin-bottom:12px">احفظ الجرد وطلّعلي قائمة الشراء</button>`;
 }
 /* بحث الجرد: بيخبّي الأصناف اللي مش مطابقة بس — الأرقام اللي اتكتبت بتفضل زي ما هي وبتتحفظ عادي */
@@ -4867,7 +4883,8 @@ const ACT = {
   toggleLoose:(d) => { const it = byId(S.items, d.id); if(!it) return; it.loose = !isLoose(it); save(); toast(it.loose ? `⚖️ ${it.name}: فرط — على قد احتياجك` : `📦 ${it.name}: بالـ${it.pu} الكامل`); },
   shopTick:(d) => { const t = shopTicks(); t[d.id] ? delete t[d.id] : (t[d.id] = 1); shopTicksSave(t); render(); },
   shopTickClear:() => { if(!confirm('تشيل كل العلامات من السلة؟')) return; shopTicksSave({}); render(); },
-  jardOnlyEmpty:() => { const f = $('#jardForm'); if(!f) return; const on = f.classList.toggle('only-empty'); JARD_ONLY_EMPTY = on; const b = $('[data-act="jardOnlyEmpty"]'); if(b) b.classList.toggle('on', on); },
+  jardOnlyEmpty:() => { const f = $('#jardForm'); if(!f) return; const on = f.classList.toggle('only-empty'); JARD_ONLY_EMPTY = on; const b = $('[data-act="jardOnlyEmpty"]'); if(b) b.classList.toggle('on', on); jardEmptyApply();
+    if(on && !f.querySelector('.jard-row:not(.filled):not(.done)')) toast('كله اتجرد ✔'); },
   // بيقلب وحدة كل صفوف الجرد من غير ما يمسح اللي اتكتب
   jardAll:(d, el) => {
     S.settings.jardView = d.v; persist();

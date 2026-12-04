@@ -1429,6 +1429,14 @@ await test('الجرد: 0.03+0.1 بيتجمع، و"اللي لسه ما اتجر
   await page.click('[data-act="jardOnlyEmpty"]');
   await page.click('[data-act="saveJard"]'); if (await page.isVisible('#sheetWrap.open')) await submit(page);
   assert.equal(await ev(page, () => +S.counts.find(c => c.itemId === 'm').qty.toFixed(3)), 0.13);
+  // بعد الحفظ: ترجع للجرد و"اللي لسه ما اتجردش" لسه بيخبّي اللي اتجرد النهاردة، والعدد صح
+  await ev(page, () => { S.items.push({ id: 'z', name: 'زيت', group: 'زيوت', base: 'L', monthly: 1 }); save(); ACT.sub({ k: 'stock', v: 'jard' }); });
+  assert.match(await page.textContent('[data-l="jardLeft"]'), /\(2\)/);
+  await page.click('[data-act="jardOnlyEmpty"]');
+  assert.deepEqual(await page.$$eval('#jardForm .jard-row', a => a.filter(r => r.offsetParent).map(r => r.dataset.nm)), ['رز', 'زيت']);
+  await page.fill('#jardForm input[data-item="z"]', '1'); await page.dispatchEvent('#jardForm input[data-item="z"]', 'input');
+  assert.equal(await page.isVisible('[data-g="زيوت"]'), false);   // المجموعة كلها اتجردت فاتخبّت
+  assert.match(await page.textContent('[data-l="jardLeft"]'), /\(1\)/);
 });
 
 await test('أشتري إيه: عدد أيام بتختاره، ونسكافيه أكياس "فرط" بيتشرى بالكيس ويفضل متعلّم، وعلامات السلة', async page => {
