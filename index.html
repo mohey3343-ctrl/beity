@@ -718,7 +718,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-07 · 12:00';
+const APP_VER = '2026-12-07 · 13:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -2750,6 +2750,17 @@ function sxAdd(){
   S.shopExtra.push({id:uid(), name:it ? it.name : name, itemId:it ? it.id : undefined, qty:q || undefined, at:todayS()});
   save(); setTimeout(() => { const el = $('#sxName'); if(el) el.focus(); }, 30);
 }
+/* فلتر قايمة الشراء بالقسم — وانت بتلف في السوبر ماركت تشوف قسم واحد بس */
+const SHOPG_KEY = KEY + '::shopGroup';
+let SHOPG = (() => { try{ return localStorage.getItem(SHOPG_KEY) || ''; }catch(e){ return ''; } })();
+function shopGroupChips(need){
+  const gs = groupsOf().filter(g => need.some(x => (x.it.group || 'تاني') === g));
+  if(SHOPG && !gs.includes(SHOPG)) SHOPG = '';
+  if(gs.length < 2) return '';
+  const n = g => need.filter(x => (x.it.group || 'تاني') === g).length, TK = shopTicks(), left = g => need.filter(x => (x.it.group || 'تاني') === g && !TK[x.it.id]).length;
+  return `<div class="chips" data-l="shopGroups" style="margin:4px 0 8px">${[['', 'الكل', need.length, need.filter(x => !TK[x.it.id]).length]].concat(gs.map(g => [g, g, n(g), left(g)]))
+    .map(([v, t, c, l]) => `<button type="button" class="chip ${SHOPG === v ? 'on' : ''}" data-act="shopGroup" data-v="${esc(v)}">${esc(t)} <span class="num" style="opacity:.75">${l < c ? l + '/' + c : c}</span></button>`).join('')}</div>`;
+}
 function shopHtml(){
   const L = shopList(), TICKS = shopTicks(), need = L.filter(x => x.qty > 0).sort((a, b) => (!!TICKS[a.it.id] - !!TICKS[b.it.id]) || (daysLeft(a.it) || 0) - (daysLeft(b.it) || 0));
   const nTick = need.filter(x => TICKS[x.it.id]).length;
@@ -2778,8 +2789,9 @@ function shopHtml(){
     <div class="btns"><button class="btn" data-act="shareList">مشاركة</button><button class="btn primary" data-act="buyMany">اشتريتهم</button></div></div>
     <div class="note" style="margin:4px 0 10px; display:flex; align-items:center; gap:8px">🛒 <span style="flex:1">وانت بتلف: دوس ✓ جنب اللي حطيته في السلة — ${nTick ? `<b>في السلة ${nTick} من ${need.length}</b>، فاضل <b class="num">${need.length - nTick}</b>` : 'اللي في السلة بينزل تحت ويتشطب'}</span>${nTick ? '<button type="button" class="btn sm" data-act="shopTickClear">امسح العلامات</button>' : ''}</div>
     <div class="seg" style="margin:4px 0 10px"><button type="button" class="${S.settings.shopSort !== 'urgent' ? 'on' : ''}" data-act="shopSort" data-v="group">🏬 حسب القسم</button><button type="button" class="${S.settings.shopSort === 'urgent' ? 'on' : ''}" data-act="shopSort" data-v="urgent">⏳ اللي هيخلص الأول</button></div>
+    ${shopGroupChips(need)}
     <table class="tbl"><tr><th>الصنف</th><th>عندي</th><th>محتاج</th><th>اشتري</th><th>التكلفة</th></tr>
-    ${shopRows(need).map(x => x.head ? `<tr class="shop-grp"><td colspan="5"><b>${esc(x.head)}</b> <span class="muted">· ${x.n} صنف${x.cost ? ` · <span class="num">${fmt(x.cost)}</span> ج` : ''}</span></td></tr>` : (() => { const sv = S.settings.shopView, alt = isLoose(x.it) || !hasPack(x.it) ? '' : shopQty(x.it, x.qty, sv === 'base' ? 'pack' : 'base', true);
+    ${shopRows(need.filter(x => !SHOPG || (x.it.group || 'تاني') === SHOPG)).map(x => x.head ? `<tr class="shop-grp"><td colspan="5"><b>${esc(x.head)}</b> <span class="muted">· ${x.n} صنف${x.cost ? ` · <span class="num">${fmt(x.cost)}</span> ج` : ''}</span></td></tr>` : (() => { const sv = S.settings.shopView, alt = isLoose(x.it) || !hasPack(x.it) ? '' : shopQty(x.it, x.qty, sv === 'base' ? 'pack' : 'base', true);
       const tk = !!TICKS[x.it.id];
       return `<tr data-act="buyItem" data-id="${x.it.id}" class="${tk ? 'ticked' : ''}" style="cursor:pointer"><td><div style="display:flex; gap:8px; align-items:flex-start"><button type="button" class="tick ${tk ? 'on' : ''}" data-act="shopTick" data-id="${x.it.id}" aria-label="في السلة">${tk ? '✓' : ''}</button><div><b>${esc(x.it.name)}</b><div class="shop-acts"><button type="button" class="btn sm ghost pause-btn" data-act="itemPause" data-id="${x.it.id}">⏸️ مش دلوقتي</button>${hasPack(x.it) && !(baseOf(x.it) === 'PCS' && x.it.pf === 1) ? `<button type="button" class="btn sm ghost pause-btn" data-act="toggleLoose" data-id="${x.it.id}" title="بيتباع فرط ولا بالعبوة؟">${isLoose(x.it) ? '⚖️ فرط' : '📦 ' + esc(x.it.pu)}</button>` : ''}<button type="button" class="btn sm ghost pause-btn" data-act="itemForm" data-id="${x.it.id}" aria-label="تعديل الصنف">✏️</button></div></div></div></td>
       <td>${x.est == null ? '؟' : shopQty(x.it, x.have, sv, true)}</td><td>${shopQty(x.it, x.rate.v * x.cover, sv, true)}${x.fresh ? `<div class="muted" style="font-size:10.5px">لـ${x.cover === 7 ? 'أسبوع' : x.cover + ' يوم'}</div>` : ''}</td>
@@ -3745,7 +3757,9 @@ function quickAdd(preset){
   NEXT_WALLET = {sel:t ? walletOf(t) : undefined, label:t && t.type === 'inc' ? 'دخلوا في' : 'دفعت من'};
   openSheet(title, body, v => {
     const amount = num(v.amount);
-    if(!need(amount > 0, 'اكتب المبلغ')) return false;
+    // شراء استوك ببلاش (هدية أو جالك ببلاش): تعدّل الكمية من غير ما يطلب مبلغ
+    const freeOk = t && t.itemId && (t.gift || !(t.amount > 0));
+    if(!need(freeOk ? amount >= 0 : amount > 0, 'اكتب المبلغ')) return false;
     if(!sane(amount, v.date, t ? t.type : type, t ? t.id : null, v.cat)) return false;
     if(t){
       t.amount = (t.type === 'save' || t.type === 'reserve') && t.amount < 0 ? -amount : amount;
@@ -5118,6 +5132,7 @@ const ACT = {
     else openSheet('القائمة', `<div class="pre">${esc(txt)}</div>`);
   },
   shopSort:(d) => { S.settings.shopSort = d.v; save(); },
+  shopGroup:(d) => { SHOPG = d.v; try{ localStorage.setItem(SHOPG_KEY, d.v); }catch(e){} render(); },
   sxAdd,
   cashAudit,
   diffHelp:(d) => diffHelp(d.id),

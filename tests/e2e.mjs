@@ -777,6 +777,35 @@ await test('أشتري إيه: العبوة المقفولة ما بتتقربش
   assert.deepEqual(r, [1, 2, 0, 1]);
 });
 
+await test('شراء ببلاش (لبن جالك ببلاش): تعدّل الكمية من غير ما يطلب مبلغ، والسعر ما يتغيّرش', async page => {
+  await ev(page, () => {
+    S.items.push({ id: 'l', name: 'لبن', group: 'ألبان', base: 'L', pu: 'علبة', pf: 1, price: 50 });
+    S.tx.push({ id: 'f', ts: Date.now() - 1000, type: 'exp', cat: 'house', itemId: 'l', qty: 2, amount: 0, date: '2026-10-08', note: 'لبن', u: { n: 'علبة', f: 1 } });
+    save(); quickAdd({ tx: byId(S.tx, 'f') });
+  });
+  await fill(page, 'qty', 1); await submit(page);
+  assert.deepEqual(await ev(page, () => { const x = byId(S.tx, 'f'); return [x.qty, x.amount, byId(S.items, 'l').price]; }), [1, 0, 50]);
+});
+
+await test('أشتري إيه: فلتر بالقسم (وعليه فاضل كام في السلة)، وبيفضل محفوظ', async page => {
+  await ev(page, () => {
+    S.items.push({ id: 'a', name: 'طماطم', group: 'خضار', base: 'KG', monthly: 3, price: 20 }, { id: 'b', name: 'خيار', group: 'خضار', base: 'KG', monthly: 3, price: 20 },
+      { id: 'c', name: 'صابون', group: 'منظفات', base: 'PCS', monthly: 3, price: 20 });
+    ['a', 'b', 'c'].forEach(id => S.counts.push({ id: 'k' + id, ts: Date.now() - 9, itemId: id, date: '2026-10-09', qty: 0 }));
+    save(); ACT.tab({ tab: 'stock' }); ACT.sub({ k: 'stock', v: 'shop' });
+  });
+  const rows = () => page.$$eval('tr[data-act="buyItem"]', a => a.map(r => r.dataset.id).sort());
+  assert.deepEqual(await rows(), ['a', 'b', 'c']);
+  await page.click('[data-act="shopGroup"][data-v="خضار"]');
+  assert.deepEqual(await rows(), ['a', 'b']);
+  await page.click('tr[data-id="a"] [data-act="shopTick"]');
+  assert.match(await page.textContent('[data-act="shopGroup"][data-v="خضار"]'), /1\/2/);
+  await page.reload(); await ev(page, () => { ACT.tab({ tab: 'stock' }); ACT.sub({ k: 'stock', v: 'shop' }); });
+  assert.deepEqual(await rows(), ['a', 'b']);
+  await page.click('[data-act="shopGroup"][data-v=""]');
+  assert.deepEqual(await rows(), ['a', 'b', 'c']);
+});
+
 await test('هدف لسه ما بدأش: مش بيتخصم من خطة الشهر لحد شهر البداية', async page => {
   await ev(page, () => { ACT.tab({ tab: 'goals' }); goalForm(); });
   await fill(page, 'name', 'عربية'); await fill(page, 'target', 120000);
