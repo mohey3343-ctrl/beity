@@ -718,7 +718,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-07 · 13:00';
+const APP_VER = '2026-12-07 · 16:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -4122,19 +4122,33 @@ function importStart(mode){
     return false;
   });
 }
+/* صنف جديد من سطر في الفاتورة/الجرد: المقياس من الوحدة (جرام/لتر/قطعة)، والمجموعة من الاسم */
+const GUESS_G = [[/طماطم|خيار|جزر|بصل|بطاطس|فلفل|ليمون|لمون|فراول|موز|تفاح|برتقال|يوسف|استفند|جواف|رمان|عنب|خس|كوس|باذنجان|بتنجان|فاكه|فواكه|خضار|بقدونس|كزبر|شبت|ثوم|مانجو|كيوي|بلح|بطيخ|كنتالوب/, 'خضار وفاكهة'],
+  [/جبن|لبن|زبادي|قشط|زبد|بيض|فراخ|لحم|سمك|كبد|سجق|برجر/, 'ألبان وبروتين'], [/مناديل|كلور|صابون|منظف|اكياس|أكياس|مسحوق|اسفنج|فويل|معطر|رول/, 'منظفات'],
+  [/شامبو|معجون|سلاك|فرشا|غسول|شاور|ديودر|كريم|مزيل|جونسون/, 'عناية شخصية'], [/شيكول|شوكول|بسكويت|شيبس|جالاكسي|كيك|حلوي|ويفر|كانز|بيبسي|كولا/, 'سناكس'],
+  [/كمون|فلفل اسود|كركم|قرفه|قرفة|بهارات|توابل|شطه|شطة|بابريكا|فانيليا/, 'توابل']];
+const guessGroup = n => { for(const [re, g] of GUESS_G) if(re.test(n)) return g; return 'تموين'; };
+function newItemFromLine(r){
+  const w = normAr(r.unit || ''), uw = UNIT_WORDS.find(u => u[0].test(w)), base = uw ? uw[1] : 'PCS', name = (r.name || r.raw).trim();
+  const it = {id:uid(), createdAt:todayS(), name, group:guessGroup(normAr(name)), base, monthly:0, price:0};
+  if(!uw && w) { it.pu = r.unit.trim(); it.pf = 1; }   // "علبة"، "باكو"… من غير مقياس: قطعة = عبوة
+  return {it, mul:uw ? uw[2] : 1};
+}
 function importReview(mode, rows){
   const jard = mode === 'jard';
-  const opts = (sel) => (jard ? '' : `<option value="__exp" ${sel === '__exp' ? 'selected' : ''}>🛒 مش صنف — مصروف سوبر ماركت</option>`) + `<option value="" ${!sel ? 'selected' : ''}>— تجاهل السطر ده —</option>`
+  const unitish = r => { const w = normAr(r.unit || ''); return !!w && (UNIT_WORDS.some(u => u[0].test(w)) || PACKS.concat(S.settings.packs || []).some(p_ => normAr(p_) === w)); };
+  const opts = (sel, r) => (jard ? '' : `<option value="__exp" ${sel === '__exp' ? 'selected' : ''}>🛒 مش صنف — مصروف سوبر ماركت</option>`) + `<option value="__new" ${sel === '__new' ? 'selected' : ''}>➕ صنف جديد: ${esc((r.name || r.raw).trim())}</option>` + `<option value="" ${!sel ? 'selected' : ''}>— تجاهل السطر ده —</option>`
     + groupsOf().map(g => { const L = S.items.filter(x => (x.group || 'تاني') === g).sort((a, b) => a.name.localeCompare(b.name, 'ar')); return L.length ? `<optgroup label="${esc(g)}">${L.map(x => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>` : ''; }).join('');
   const unitOpts = (it, k) => it ? itemUnits(it).map(u => `<option value="${u.k}" ${u.k === k ? 'selected' : ''}>${esc(unitShort(it, u))}</option>`).join('') : '<option value="">—</option>';
   let miss = 0;
   const body = `<div class="muted" style="margin-bottom:8px; line-height:1.7">راجع كل سطر: الصنف اللي اتطابق، الكمية والوحدة${jard ? '' : ' والسعر'}. اللي مالقيتلوش صنف معلّم بـ ⚠️ — اختارله صنف أو سيبه.</div>
     <div class="imp-list">${rows.map((r, i) => {
-      const it = matchItem(r.name), lu = it ? lineUnit(it, r.unit, mode) : null, sel = it ? it.id : (jard ? '' : (r.price ? '__exp' : ''));
+      // مش لاقي صنف: لو السطر فيه وحدة (جرام، لتر، قطعة، علبة…) غالبًا صنف جديد — وإلا (توصيل، إكرامية) مصروف
+      const it = matchItem(r.name), lu = it ? lineUnit(it, r.unit, mode) : null, sel = it ? it.id : unitish(r) ? '__new' : (jard ? '' : (r.price ? '__exp' : ''));
       if(!it) miss++;
       const q = r.qty == null ? '' : +(r.qty * (lu ? lu.mul : 1)).toFixed(3);
       return `<div class="imp-row${it ? '' : ' miss'}"><div class="muted" style="font-size:12px">${it ? '' : '⚠️ '}${esc(r.raw)}</div>
-        <select name="it_${i}" data-imp="${i}">${opts(sel)}</select>
+        <select name="it_${i}" data-imp="${i}">${opts(sel, r)}</select>
         <div class="imp-nums"><input name="q_${i}" inputmode="decimal" placeholder="الكمية" value="${q}"><select name="u_${i}" data-impu="${i}">${unitOpts(it, lu && lu.k)}</select>${jard ? '' : `<input name="p_${i}" inputmode="decimal" placeholder="السعر" value="${r.price != null ? r.price : ''}">`}</div></div>`;
     }).join('')}</div>
     ${jard ? '' : `<div class="note" data-imptotal></div>${Fd.text('note', 'المكان (اختياري)', '', 'placeholder="مثلاً: كارفور"')}${Fd.date('date', 'التاريخ', defaultDate())}`}
@@ -4142,6 +4156,9 @@ function importReview(mode, rows){
   if(!jard) NEXT_WALLET = {label:'دفعت من'};
   openSheet(jard ? `راجع الجرد (${rows.length} سطر${miss ? ` · ${miss} محتاجين صنف` : ''})` : `راجع الفاتورة (${rows.length} سطر${miss ? ` · ${miss} محتاجين صنف` : ''})`, body, v => {
     const L = rows.map((r, i) => ({r, id:v['it_' + i], q:v['q_' + i], u:v['u_' + i], p:num(v['p_' + i])})).filter(x => x.id);
+    // "صنف جديد": بيتعمل بالاسم والمقياس من الوحدة، والكمية بتتحوّل (450 جرام = 0.45 KG)
+    let made = 0;
+    L.forEach(x => { if(x.id !== '__new') return; const nw = newItemFromLine(x.r); S.items.push(nw.it); x.id = nw.it.id; x.u = nw.it.pu ? 'pack' : 'base'; x.q = String(num(x.q) * nw.mul); made++; });
     if(jard){
       const list = L.filter(x => x.id !== '__exp' && String(x.q).trim() !== '').map(x => { const it = byId(S.items, x.id); return {it, qty:num(x.q) * unitOf(it, x.u).f}; });
       if(!need(list.length, 'مفيش ولا سطر متطابق بكمية')) return false;
@@ -4158,7 +4175,7 @@ function importReview(mode, rows){
       n++; tot += x.p;
     });
     if(!need(n, 'مفيش ولا سطر يتسجّل')) return false;
-    save(); toast(`🧾 اتسجّل ${n} سطر بـ ${fmt(tot)} ج`);
+    save(); toast(`🧾 اتسجّل ${n} سطر بـ ${fmt(tot)} ج` + (made ? ` · ${made} صنف جديد` : ''));
   });
   importTotal();
 }

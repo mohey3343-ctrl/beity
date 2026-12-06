@@ -806,6 +806,18 @@ await test('أشتري إيه: فلتر بالقسم (وعليه فاضل كام
   assert.deepEqual(await rows(), ['a', 'b', 'c']);
 });
 
+await test('لصق فاتورة: السطر اللي مالوش صنف وفيه وحدة بيتعمله صنف جديد (المقياس من الوحدة والمجموعة من الاسم)، و"توصيل 1 35" مصروف', async page => {
+  await ev(page, () => { S.items.push({ id: 's', name: 'سكر', group: 'تموين', base: 'KG', pu: 'كيس', pf: 1, price: 30 }); save();
+    importReview('buy', parseListText('سكر 1 كيلو 30\nسلاكات 30 قطعة 15\nفراولة طازة 400 جرام 18\nرسوم توصيل 1 35')); });
+  const sel = await page.$$eval('#sheetBody select[data-imp]', a => a.map(s => s.value));
+  assert.deepEqual(sel, ['s', '__new', '__new', '__exp']);
+  await submit(page);
+  const r = await ev(page, () => S.items.filter(i => i.id !== 's').map(i => [i.name, i.base, i.group, itemBuys(i)[0].qty, +i.price.toFixed(3)]));
+  assert.deepEqual(r, [['سلاكات', 'PCS', 'عناية شخصية', 30, 0.5], ['فراولة طازة', 'KG', 'خضار وفاكهة', 0.4, 45]]);
+  assert.equal(await ev(page, () => +S.tx.filter(t => t.grp).reduce((a, t) => a + t.amount, 0).toFixed(2)), 98);
+  assert.match(await page.textContent('#toast'), /2 صنف جديد/);
+});
+
 await test('هدف لسه ما بدأش: مش بيتخصم من خطة الشهر لحد شهر البداية', async page => {
   await ev(page, () => { ACT.tab({ tab: 'goals' }); goalForm(); });
   await fill(page, 'name', 'عربية'); await fill(page, 'target', 120000);
