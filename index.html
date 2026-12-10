@@ -272,6 +272,7 @@
   #heroMain.mini{padding:10px 14px !important; border-radius:18px !important;}
   .hero-mini{display:flex; flex-wrap:wrap; gap:6px 14px; justify-content:space-between; font-size:12.5px; color:var(--soft); cursor:pointer;}
   .hero-mini b{color:var(--ink); font-size:15px; margin-inline-start:4px;}
+  .hero-mini b.neg{color:var(--bad);} .hero-mini b.pos{color:var(--good);}
   .tbl tr.shop-grp td{background:rgba(255,255,255,.06); padding-top:10px; font-size:13.5px;}
   #jardForm.only-empty .jard-row.filled:not(:focus-within), #jardForm.only-empty .jard-row.done:not(:focus-within){display:none}
   #jardForm.only-empty [data-g].all-done{display:none}
@@ -295,6 +296,14 @@
   .hero-total{margin:-4px 0 10px; font-size:13px; color:var(--soft);}
   .hero-total b{color:var(--ink); font-size:17px; margin-inline-start:4px;}
   .hero-total small{opacity:.7; margin-inline-start:4px;}
+  .hero-need{margin-top:10px; padding:9px 12px; border-radius:16px; text-align:right; cursor:pointer;
+    background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.12); font-size:12.5px; color:var(--soft);}
+  .hero-need.bad{border-color:var(--bad); background:rgba(255,90,90,.10);}
+  .hero-need.good{border-color:rgba(43,182,115,.45);}
+  .hero-need .hn-t{display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:4px 10px;}
+  .hero-need .hn-t b{font-size:16px; color:var(--ink);}
+  .hero-need.bad .hn-t b{color:var(--bad);} .hero-need.good .hn-t b{color:var(--good);}
+  .hero-need .hn-s{margin-top:3px; font-size:11.5px; line-height:1.6; opacity:.85;}
   .tabbar .in{align-items:center;}
   .tabbar .fab{position:relative !important; left:auto !important; right:auto !important; bottom:auto !important; flex:none; width:54px !important; height:54px !important;
     border-radius:18px !important; margin:-26px 4px 0; font-size:28px; line-height:1; display:flex; align-items:center; justify-content:center;
@@ -718,7 +727,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-07 · 16:00';
+const APP_VER = '2026-12-10 · 12:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -1760,7 +1769,8 @@ function renderHero(){
       ${res > 0 && b.known ? `<span>الكل <b class="num">${fmt(all)}</b></span>` : ''}
       <span>رصيدك <b class="num ${b.value < 0 ? 'neg' : ''}">${b.known ? fmt(b.value) : '—'}</b></span>
       <span>حر للصرف <b class="num ${o.free < 0 ? 'neg' : ''}">${fmt(o.free)}</b></span>
-      ${res > 0 ? `<span>محجوز <b class="num">${fmt(res)}</b></span>` : ''}</div>`;
+      ${res > 0 ? `<span>محجوز <b class="num">${fmt(res)}</b></span>` : ''}
+      ${(n => n ? `<span>لآخر الشهر <b class="num ${n.short > 0.5 ? 'neg' : 'pos'}">${n.short > 0.5 ? 'ناقصك ' + fmt(n.short) : 'مكفي ✓'}</b></span>` : '')(o.isCurrent ? monthEndNeed() : null)}</div>`;
     $('#heroMain').classList.add('mini');
     return;
   }
@@ -1778,7 +1788,18 @@ function renderHero(){
       <span>حر للصرف <b class="num">${fmt(o.free)}</b></span>
       ${totalReserved() > 0 ? `<span>محجوز للمواعيد <b class="num">${fmt(totalReserved())}</b></span>` : ''}
     </div>
+    ${o.isCurrent ? needHtml(monthEndNeed()) : ''}
     ${S.wallets.length > 1 ? `<div class="hero-pills" style="margin-top:8px">${b.wallets.map(x => `<span>${x.w.icon} ${esc(x.w.name)} <b class="num">${fmt(x.value)}</b></span>`).join('')}<span data-act="transfer" style="cursor:pointer">⇄ تحويل</span></div>` : ''}`;
+}
+
+/* سطر "لحد آخر الشهر" تحت الرصيد في الرئيسية — بيفتح الكاش فلو */
+function needHtml(n){
+  if(!n) return '';
+  const tail = `معاك ${fmt(n.start)}${n.ins > 0.5 ? ' + جاي ' + fmt(n.ins) : ''}${n.outs > 0.5 ? ' − التزامات ومواعيد ' + fmt(n.outs) : ''}${n.days ? ' − صرف ' + n.days + ' يوم × ' + fmt(n.daily.v) : ''}`;
+  return `<div class="hero-need ${n.short > 0.5 ? 'bad' : 'good'}" data-act="tab" data-tab="cash">
+    <div class="hn-t">${n.short > 0.5 ? '⚠️' : '✅'} لحد آخر الشهر (${dayLabel(n.end)})
+      <b class="num">${n.short > 0.5 ? 'محتاج ' + fmt(n.short) + ' ج كمان' : 'مكفي — هيفضل معاك ' + fmt(n.endBal)}</b></div>
+    <div class="hn-s">${tail}${n.short > 0.5 && n.minDate < n.end ? ` · الرصيد يقع تحت الصفر ${dayLabel(n.minDate)}` : ''}</div></div>`;
 }
 
 function stat(title, icon, planned, done, doneLabel, barCls){
@@ -3499,6 +3520,19 @@ function forecast(N, withRecv){
   const min = pts.reduce((m, x) => x.bal < m.bal ? x : m, pts[0]);
   const firstNeg = pts.find(x => x.bal < 0) || null;
   return {pts, min, firstNeg, daily, start, known:b.known};
+}
+/* محتاج كام لحد آخر الشهر (طلب ١٠-١٢-٢٠٢٦): نفس حسبة الكاش فلو بالظبط لحد آخر يوم في الشهر المالي —
+   اللي معاك دلوقتي (شامل المحجوز) + الدخل اللي لسه جاي − الالتزامات والأقساط والمواعيد والتحويش − متوسط صرفك اليومي × الأيام الباقية.
+   short = أقل رصيد متوقع لو تحت الصفر = الفلوس الناقصة عشان تكمّل الشهر من غير عجز */
+function monthEndNeed(){
+  if(!cashBalance().known) return null;
+  const td = todayS(), end = periodRange(periodOf(td)).end, days = Math.max(0, diffDays(td, end));
+  const F = forecast(Math.max(1, days), !!S.settings.fcRecv), pts = F.pts.filter(x => x.date <= end);
+  const evs = pts.flatMap(x => x.ev), last = pts[pts.length - 1];
+  const min = pts.reduce((m, x) => x.bal < m.bal ? x : m, pts[0]);
+  return {end, days, start:F.start, daily:F.daily,
+    ins:sum(evs.filter(e => e.a > 0), e => e.a), outs:-sum(evs.filter(e => e.a < 0), e => e.a),
+    spend:F.daily.v * days, endBal:last.bal, short:Math.max(0, -min.bal), minDate:min.date};
 }
 function cashSuggestions(F){
   const out = [], neg = F.firstNeg, days = neg ? Math.max(1, diffDays(todayS(), neg.date)) : 0;

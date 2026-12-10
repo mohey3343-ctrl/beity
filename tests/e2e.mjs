@@ -1886,6 +1886,21 @@ await test('الكاش فلو: بيكتشف العجز قبل المرتب', asy
   assert.deepEqual(r, { neg: '2026-10-12', payday: '2026-10-25' });
 });
 
+await test('محتاج كام لحد آخر الشهر: أقل رصيد قبل المرتب، وظاهر في الرئيسية وبرّاها', async page => {
+  const r = await ev(page, () => {
+    S.incomes.push({ id: 'i1', name: 'المرتب', amount: 15000, day: 25 });
+    S.bills.push({ id: 'b', name: 'إيجار', amount: 4000, dueDay: 12 });
+    S.cashCounts.push({ id: 'c', ts: 1, date: '2026-10-08', amount: 3000 });
+    S.tx.push({ id: 'e', ts: 2, type: 'exp', cat: 'other', amount: 700, date: '2026-10-09' });   // متوسط 100 في اليوم (7 أيام)
+    save(); ACT.tab({ tab: 'home' });
+    const n = monthEndNeed(), home = $('.hero-need').innerText;
+    ACT.tab({ tab: 'log' });
+    return { end: n.end, days: n.days, short: Math.round(n.short), minDate: n.minDate, endBal: Math.round(n.endBal),
+      home: /محتاج 3,200/.test(home) && /جاي 15,000/.test(home), mini: /ناقصك 3,200/.test($('.hero-mini').innerText) };
+  });
+  assert.deepEqual(r, { end: '2026-10-31', days: 22, short: 3200, minDate: '2026-10-24', endBal: 11100, home: true, mini: true });
+});
+
 await test('الحسابات المتخزنة مؤقتًا بتتحدّث بعد أي تسجيل', async page => {
   const a = await ev(page, () => summary(VIEW).varSpent);
   await page.click('.fab'); await fill(page, 'amount', '70'); await submit(page);
