@@ -1942,6 +1942,22 @@ await test('محتاج كام لحد آخر الشهر: أقل رصيد قبل �
   assert.deepEqual(r, { end: '2026-10-31', days: 22, short: 3200, minDate: '2026-10-24', endBal: 11100, home: true, mini: true });
 });
 
+await test('لحد آخر الشهر: الاستوك بالجملة والمناسبات وفرق الخزنة مش داخلين في المصروف اليومي — الاستوك من قايمة الشراء', async page => {
+  const r = await ev(page, () => {
+    S.cashCounts.push({ id: 'c', ts: 1, date: '2026-10-08', amount: 5000 });
+    S.tx.push({ id: 'e', ts: 2, type: 'exp', cat: 'other', amount: 700, date: '2026-10-09' },
+      { id: 'h', ts: 3, type: 'exp', cat: 'house', amount: 3000, date: '2026-10-09' },
+      { id: 'g', ts: 4, type: 'exp', cat: 'gifts', amount: 1400, date: '2026-10-09' },
+      { id: 'd', ts: 5, type: 'exp', cat: 'cashdiff', cashDiff: '-', amount: 500, date: '2026-10-09' });
+    save(); ACT.tab({ tab: 'home' });
+    const n = monthEndNeed(), home = $('.hero-need').innerText;
+    ACT.tab({ tab: 'cash' }); const cash = $('#view').innerText;
+    return { daily: n.daily.v, house: Math.round(n.house) === Math.round(summary(periodOf(todayS())).houseToBuy),
+      home: /مصروف يومي 22 يوم × 100/.test(home), cash: /من غير الاستوك/.test(cash) && /المواعيد كمناسبة/.test(cash) };
+  });
+  assert.deepEqual(r, { daily: 100, house: true, home: true, cash: true });
+});
+
 await test('الحسابات المتخزنة مؤقتًا بتتحدّث بعد أي تسجيل', async page => {
   const a = await ev(page, () => summary(VIEW).varSpent);
   await page.click('.fab'); await fill(page, 'amount', '70'); await submit(page);

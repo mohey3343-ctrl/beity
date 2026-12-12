@@ -727,7 +727,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-13 · 12:00';
+const APP_VER = '2026-12-13 · 14:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -1805,7 +1805,7 @@ function renderHero(){
 /* سطر "لحد آخر الشهر" تحت الرصيد في الرئيسية — بيفتح الكاش فلو */
 function needHtml(n){
   if(!n) return '';
-  const tail = `معاك ${fmt(n.start)}${n.ins > 0.5 ? ' + جاي ' + fmt(n.ins) : ''}${n.outs > 0.5 ? ' − التزامات ومواعيد ' + fmt(n.outs) : ''}${n.days ? ' − صرف ' + n.days + ' يوم × ' + fmt(n.daily.v) : ''}`;
+  const tail = `معاك ${fmt(n.start)}${n.ins > 0.5 ? ' + جاي ' + fmt(n.ins) : ''}${n.outs > 0.5 ? ' − التزامات ومواعيد ' + fmt(n.outs) : ''}${n.house > 0.5 ? ' − استوك ' + fmt(n.house) : ''}${n.days ? ' − مصروف يومي ' + n.days + ' يوم × ' + fmt(n.daily.v) : ''}`;
   return `<div class="hero-need ${n.short > 0.5 ? 'bad' : 'good'}" data-act="tab" data-tab="cash">
     <div class="hn-t">${n.short > 0.5 ? '⚠️' : '✅'} لحد آخر الشهر (${dayLabel(n.end)})
       <b class="num">${n.short > 0.5 ? 'محتاج ' + fmt(n.short) + ' ج كمان' : 'مكفي — هيفضل معاك ' + fmt(n.endBal)}</b></div>
@@ -3460,21 +3460,33 @@ function reportText(){
 }
 
 /* ===================== توقّع الكاش فلو ===================== */
-/* متوسط صرفك اليومي الحقيقي (آخر 30 يوم) — ولو لسه مفيش تسجيلات، المسموح في اليوم */
+/* متوسط صرفك اليومي الحقيقي (آخر 30 يوم) — ولو لسه مفيش تسجيلات، المسموح في اليوم.
+   من غير (طلب ١٢-١٢-٢٠٢٦): استوك البيت (بيتحسب لوحده من قايمة الشراء — الشراء بالجملة كان بيكبّر اليوم)،
+   والمناسبات والهدايا (مش بتتكرر كل يوم — المناسبة الجاية تتكتب كموعد)، وفرق الخزنة. */
 function avgDailySpend(){
-  const td = todayS(), from = addDays(td, -30);
+  const td = todayS(), from = addDays(td, -30), ev = new Set(spCats().events);
   const all = S.tx.filter(t => t.type === 'exp' && !t.dueId);
   if(!all.length){ const o = summary(periodOf(td)); return {v:Math.max(0, o.perDay || 0), src:'budget'}; }
   const first = all.map(t => t.date).sort()[0];
   const days = Math.min(30, Math.max(7, diffDays(first, td) + 1));
-  return {v:sum(all.filter(t => t.date > from && t.date <= td), t => t.amount) / days, src:'actual', days};
+  const T = all.filter(t => t.date > from && t.date <= td), skip = t => t.cashDiff || t.cat === 'house' || ev.has(t.cat || 'other');
+  const by = expByCat(T.filter(t => !skip(t))), top = Object.keys(by).sort((a, b) => by[b] - by[a]).map(id => ({id, name:catOf(id).name, v:by[id] / days}));
+  return {v:sum(T.filter(t => !skip(t)), t => t.amount) / days, src:'actual', days, top,
+    house:sum(T.filter(t => !t.cashDiff && t.cat === 'house'), t => t.amount), events:sum(T.filter(t => !t.cashDiff && t.cat !== 'house' && ev.has(t.cat || 'other')), t => t.amount),
+    cash:sum(T.filter(t => t.cashDiff), t => t.amount)};
+}
+/* استوك البيت في التوقع: الشهر الحالي = قايمة الشراء لآخر الشهر متقسمة على الأيام الباقية،
+   والشهور اللي بعده = تكلفة الاستوك الشهرية متقسمة على أيام الشهر */
+function houseDaily(){
+  const td = todayS(), r = periodRange(periodOf(td)), o = summary(periodOf(td)), left = Math.max(1, diffDays(td, r.end)), mon = houseMonthlyCost();
+  return {cur:o.houseToBuy || 0, end:r.end, at:d => d <= r.end ? (o.houseToBuy || 0) / left : mon / Math.max(28, diffDays(periodRange(periodOf(d)).start, periodRange(periodOf(d)).end) + 1)};
 }
 /* الرصيد يوم بيوم لـ N يوم قدام:
    الفلوس كلها دلوقتي (الحر + المحجوز) + المرتبات − الالتزامات − الأقساط − مواعيد السداد
    − التحويش الشهري − متوسط الصرف اليومي. (فلوس الناس اختياري لأنها مش مضمونة) */
 function forecast(N, withRecv){
   const td = todayS(), tom = addDays(td, 1), end = addDays(td, N), b = cashBalance();
-  const start = (b.known ? b.value : 0) + totalReserved(), daily = avgDailySpend();
+  const start = (b.known ? b.value : 0) + totalReserved(), daily = avgDailySpend(), H = houseDaily();
   const evs = [], paidIn = (pred, r) => S.tx.some(t => pred(t) && t.date >= r.start && t.date <= r.end);
   const at = d => d < tom ? tom : d;
   for(let p = periodOf(td); periodRange(p).start <= end; p = addMonths(p, 1)){
@@ -3528,12 +3540,13 @@ function forecast(N, withRecv){
       if(e.goal){ e.a = -Math.min(-e.a, remG[e.goal]); remG[e.goal] += e.a; if(e.a > -0.5) continue; }
       bal += e.a; ev.push(e);
     }
-    bal -= daily.v;
-    pts.push({date, bal, ev});
+    const hs = H.at(date);
+    bal -= daily.v + hs;
+    pts.push({date, bal, ev, hs});
   }
   const min = pts.reduce((m, x) => x.bal < m.bal ? x : m, pts[0]);
   const firstNeg = pts.find(x => x.bal < 0) || null;
-  return {pts, min, firstNeg, daily, start, known:b.known};
+  return {pts, min, firstNeg, daily, start, known:b.known, house:H};
 }
 /* محتاج كام لحد آخر الشهر (طلب ١٠-١٢-٢٠٢٦): نفس حسبة الكاش فلو بالظبط لحد آخر يوم في الشهر المالي —
    اللي معاك دلوقتي (شامل المحجوز) + الدخل اللي لسه جاي − الالتزامات والأقساط والمواعيد والتحويش − متوسط صرفك اليومي × الأيام الباقية.
@@ -3546,7 +3559,7 @@ function monthEndNeed(){
   const min = pts.reduce((m, x) => x.bal < m.bal ? x : m, pts[0]);
   return {end, days, start:F.start, daily:F.daily,
     ins:sum(evs.filter(e => e.a > 0), e => e.a), outs:-sum(evs.filter(e => e.a < 0), e => e.a),
-    spend:F.daily.v * days, endBal:last.bal, short:Math.max(0, -min.bal), minDate:min.date};
+    spend:F.daily.v * days, house:sum(pts, x => x.hs || 0), endBal:last.bal, short:Math.max(0, -min.bal), minDate:min.date};
 }
 function cashSuggestions(F){
   const out = [], neg = F.firstNeg, days = neg ? Math.max(1, diffDays(todayS(), neg.date)) : 0;
@@ -3623,7 +3636,9 @@ PAGES.cash = function(){
     ${neg ? `<div class="alert bad"><span class="ic">⚠️</span><span class="tx">متوقع رصيدك يقع تحت الصفر <b>${dayLabel(neg.date)}</b> (بعد <b class="num">${diffDays(todayS(), neg.date)}</b> يوم). أقل نقطة <b class="num">${fmt(F.min.bal)}</b> يوم ${dayLabel(F.min.date)}.</span></div>`
       : `<div class="alert ${F.min.bal < F.daily.v * 7 ? 'warn' : 'good'}"><span class="ic">${F.min.bal < F.daily.v * 7 ? '🟡' : '✅'}</span><span class="tx">رصيدك هيفضل موجب. أقل نقطة <b class="num">${fmt(F.min.bal)}</b> يوم ${dayLabel(F.min.date)}${F.min.bal < F.daily.v * 7 ? ' — ده أقل من مصروف أسبوع، خلي بالك.' : '.'}</span></div>`}
     ${cashChart(F)}
-    <div class="muted" style="line-height:1.8; margin-top:6px">حرّك صباعك على الرسم تشوف رصيد كل يوم. بنفترض إنك بتصرف حوالي <b class="num">${fmt(F.daily.v)}</b> ج في اليوم (${F.daily.src === 'actual' ? 'متوسط آخر ' + F.daily.days + ' يوم من تسجيلاتك' : 'المسموح في اليوم حسب الخطة'})، وإن المرتب والالتزامات والأقساط والمواعيد والتحويش هيمشوا في ميعادهم.</div>
+    <div class="muted" style="line-height:1.8; margin-top:6px">حرّك صباعك على الرسم تشوف رصيد كل يوم. بنفترض إنك بتصرف حوالي <b class="num">${fmt(F.daily.v)}</b> ج في اليوم (${F.daily.src === 'actual' ? 'متوسط آخر ' + F.daily.days + ' يوم من تسجيلاتك' : 'المسموح في اليوم حسب الخطة'})${F.daily.src === 'actual' ? ` من غير ${[['الاستوك', F.daily.house], ['المناسبات والهدايا', F.daily.events], ['فرق الخزنة', F.daily.cash]].filter(x => x[1] > 0.5).map(x => `${x[0]} (<span class="num">${fmt(x[1])}</span>)`).join(' و') || 'الاستوك والمناسبات'}` : ''}، + الاستوك من قايمة الشراء (<b class="num">${fmt(F.house.cur)}</b> لآخر الشهر)، وإن المرتب والالتزامات والأقساط والمواعيد والتحويش هيمشوا في ميعادهم.
+      ${F.daily.top && F.daily.top.length ? `<br>الـ <span class="num">${fmt(F.daily.v)}</span> في اليوم: ${F.daily.top.slice(0, 6).map(x => `${esc(x.name)} <span class="num">${fmt(x.v)}</span>`).join(' · ')}${F.daily.top.length > 6 ? ' · …' : ''}` : ''}
+      <br>🎁 عندك مناسبة جاية؟ اكتبها في المواعيد كمناسبة بمبلغها عشان تدخل في الحسبة.</div>
     <label class="switch" style="margin-top:8px"><input type="checkbox" data-act="fcRecv" ${withRecv ? 'checked' : ''}> احسب الفلوس اللي هترجعلي من الناس</label></div>`;
   const sug = cashSuggestions(F);
   if(sug.length) h += `<div class="card"><h3>💡 تتجنب العجز إزاي</h3>${sug.map(t => `<div class="alert info"><span class="tx">${t}</span></div>`).join('')}</div>`;
