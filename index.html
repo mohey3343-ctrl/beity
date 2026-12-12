@@ -727,7 +727,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-12 · 18:00';
+const APP_VER = '2026-12-13 · 12:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -935,7 +935,7 @@ function countExpect(wid, beforeKey, anchorBefore){
 }
 /* "فرق جرد الفلوس" اللي اتسجل مع جرد معيّن */
 const diffTxOf = (c, wid) => S.tx.filter(t => t.cashDiff && walletOf(t) === wid && (t.id === 'cd_' + c.id || (t.date === c.date && t.ts < c.ts && c.ts - t.ts < 60000)));
-function cashDiffFix(){
+function cashDiffFix(noCreate){
   let ch = 0;
   S.tx.forEach(t => {
     if(!t.cashDiff && /^فرق جرد الفلوس/.test(t.note || '') && (t.type === 'exp' || t.type === 'inc')){
@@ -956,7 +956,7 @@ function cashDiffFix(){
         if(have.length){ const ids = new Set(have.map(t => t.id)); S.tx = S.tx.filter(t => !ids.has(t.id)); tombAdd(S, [...ids]); ch++; }
         continue;
       }
-      if(!have.length){ if(!dead.has('cd_' + c.id)){ S.tx.push(cdTx(c, w.id, D)); ch++; } continue; }
+      if(!have.length){ if(!noCreate && !dead.has('cd_' + c.id)){ S.tx.push(cdTx(c, w.id, D)); ch++; } continue; }
       // موجود: نظبطه على الحسبة الصح، ونشيل أي تكرار
       const t = have[0], want = cdTx(c, w.id, D);
       if(t.type !== want.type || t.amount !== want.amount || t.cashDiff !== want.cashDiff){ Object.assign(t, {type:want.type, cat:'cashdiff', cashDiff:want.cashDiff, amount:want.amount, note:want.note}); ch++; }
@@ -1134,6 +1134,8 @@ function save(){
   if(SX_PENDING && S.tx.length > SX_PENDING.n0){ const id = SX_PENDING.id; SX_PENDING = null; const before = (S.shopExtra || []).length; S.shopExtra = (S.shopExtra || []).filter(x => x.id !== id); if(S.shopExtra.length < before) tombAdd(S, [id]); }
   // أي حركة جديدة اتعملت من شاشة فيها اختيار محفظة بتاخد المحفظة دي
   if(PENDING_WALLET) for(let i = PENDING_WALLET.n0; i < S.tx.length; i++) if(!S.tx[i].walletId && S.tx[i].type !== 'xfer') S.tx[i].walletId = PENDING_WALLET.w;
+  // أي تعديل في حركة قبل جرد فلوس بيغيّر فرق الخزنة بتاع الجرد ده — نحدّثه على طول (الفرق الجديد بيتعمل وقت الجرد أو لما البرنامج يفتح)
+  cashDiffFix(true);
   S.updatedAt = Date.now();
   persist();
   scheduleSync();
@@ -3757,7 +3759,12 @@ function quickAdd(preset){
   if(!t){
     body += `<div class="seg"><button type="button" class="${isExp ? 'on' : ''}" data-act="qaType" data-v="exp">مصروف</button><button type="button" data-act="qaMulti">🧾 كذا حاجة</button><button type="button" class="${isInc ? 'on' : ''}" data-act="qaType" data-v="inc">دخل إضافي</button></div>`;
   }
-  body += `<label class="fld"><input class="amount" name="amount" inputmode="decimal" placeholder="0" value="${t ? Math.abs(t.amount) : ''}" autofocus></label>`;
+  body += `<label class="fld"><input class="amount" name="amount" inputmode="decimal" placeholder="0" value="${t ? Math.abs(t.amount) : ''}" ${t && t.cashDiff ? 'readonly' : 'autofocus'}></label>`;
+  // فرق الخزنة بيتحسب لوحده (اللي عدّيته − المفروض)، فمش بيتعدّل بإيدك
+  if(t && t.cashDiff) body += `<div class="note" style="margin-top:-4px; line-height:1.8">⚖️ ده <b>فرق محسوب لوحده</b> = اللي عدّيته في الجرد − اللي المفروض يبقى في الخزنة، ومش بيتعدّل بإيدك (لو غيّرته البرنامج بيرجّعه). لو لقيت المصروف اللي كان ناقص، <b>سجّله</b> بتاريخه قبل الجرد، والفرق هيقل لوحده — ورصيدك هيفضل زي ما عدّيته.</div>`;
+  // حركة قبل آخر جرد فلوس: تعديلها ما بيغيّرش الرصيد (الجرد هو الأساس) — بيغيّر فرق الجرد بس
+  else if(t && t.type !== 'xfer'){ const lc = cashBalance().wallets.find(x => x.w.id === walletOf(t)); if(lc && lc.last && evKey(t) < evKey(lc.last))
+    body += `<div class="muted" style="font-size:12px; margin:-4px 0 10px; line-height:1.7">ℹ️ الحركة دي قبل آخر جرد فلوس (${dayLabel(lc.last.date)})، فتعديلها <b>مش هيغيّر رصيدك</b> — رصيدك هو اللي عدّيته. اللي هيتغيّر فرق الخزنة بتاع الجرد ده.</div>`; }
   if(type === 'exp' && !(t && t.itemId)) body += `<div class="catpick">${cats}</div>`;
   // "استوك البيت" من هنا: تختار الصنف والكمية فتتضاف للاستوك (زي "سجّل شراء")
   if(!t && type === 'exp' && S.items.length) body += `<div data-qhouse style="${cat === 'house' ? '' : 'display:none'}"><div class="fld2">

@@ -818,6 +818,24 @@ await test('لصق فاتورة: السطر اللي مالوش صنف وفيه 
   assert.match(await page.textContent('#toast'), /2 صنف جديد/);
 });
 
+await test('تعديل مصروف قبل جرد الفلوس: الرصيد زي ما عدّيته وفرق الخزنة بيتحسب على طول — وفرق الخزنة نفسه مش بيتعدّل بإيدك', async page => {
+  await ev(page, () => {
+    const D = s => Date.parse(s);
+    S.cashCounts.push({ id: 'k1', ts: D('2026-10-01T10:00:00'), date: '2026-10-01', amount: 1000, total: 1000 }, { id: 'k2', ts: D('2026-10-05T10:00:00'), date: '2026-10-05', amount: 600, total: 600 });
+    S.tx.push({ id: 'e', ts: D('2026-10-03T10:00:00'), type: 'exp', cat: 'food', amount: 62, date: '2026-10-03' });
+    cashDiffFix(); save();   // زي ما البرنامج بيعمل وقت الجرد / لما يفتح
+  });
+  const st = () => ev(page, () => [Math.round(cashBalance().value), S.tx.filter(t => t.cashDiff).map(t => [t.cashDiff, t.amount])]);
+  assert.deepEqual(await st(), [600, [['-', 338]]]);      // 1000 − 62 = 938، عدّ 600 → عجز 338
+  await ev(page, () => quickAdd({ tx: byId(S.tx, 'e') }));
+  assert.match(await page.textContent('#sheetBody'), /مش هيغيّر رصيدك/);
+  await fill(page, 'amount', 82); await submit(page);
+  assert.deepEqual(await st(), [600, [['-', 318]]]);      // المصروف زاد 20 → العجز قل 20، والرصيد زي ما هو
+  await ev(page, () => quickAdd({ tx: S.tx.find(t => t.cashDiff) }));
+  assert.equal(await page.getAttribute('#sheetBody [name="amount"]', 'readonly'), '');
+  assert.match(await page.textContent('#sheetBody'), /فرق محسوب لوحده/);
+});
+
 await test('هدف لسه ما بدأش: مش بيتخصم من خطة الشهر لحد شهر البداية', async page => {
   await ev(page, () => { ACT.tab({ tab: 'goals' }); goalForm(); });
   await fill(page, 'name', 'عربية'); await fill(page, 'target', 120000);
