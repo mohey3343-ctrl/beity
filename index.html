@@ -148,6 +148,15 @@
   .seg button.on{background:var(--night); color:#fff;}
   .chips{display:flex; gap:6px; overflow-x:auto; padding-bottom:4px; margin-bottom:10px; scrollbar-width:none;}
   .chips::-webkit-scrollbar{display:none;}
+  .fc-row{display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px dashed var(--line);}
+  .fc-row .chip{flex:0 0 auto; max-width:46%; overflow:hidden; text-overflow:ellipsis;}
+  .fc-row.off .chip{opacity:.55}
+  .fc-h{flex:1; font-size:11.5px; min-width:0}
+  .fc-in{width:86px; flex:0 0 86px; padding:6px 8px; text-align:center}
+  .fc-sum{margin-top:10px}
+  .fc-in::placeholder{color:var(--soft); opacity:.8; font-weight:400}
+  .fc-top{position:sticky; top:0; z-index:2; padding:8px 12px; border-radius:12px; margin-bottom:6px; font-size:14px; background:var(--card); border:1px solid var(--line);}
+  .fc-top.bad b{color:var(--bad)} .fc-top.good b{color:var(--good)}
   .chip{border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:999px; padding:6px 12px; font-size:12.5px; white-space:nowrap;}
   .chip.on{background:var(--night); color:#fff; border-color:var(--night);}
   .tag{display:inline-block; font-size:11px; padding:2px 7px; border-radius:999px; background:var(--card-2); border:1px solid var(--line); color:var(--soft);}
@@ -727,7 +736,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-13 · 14:00';
+const APP_VER = '2026-12-13 · 15:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -1805,7 +1814,7 @@ function renderHero(){
 /* سطر "لحد آخر الشهر" تحت الرصيد في الرئيسية — بيفتح الكاش فلو */
 function needHtml(n){
   if(!n) return '';
-  const tail = `معاك ${fmt(n.start)}${n.ins > 0.5 ? ' + جاي ' + fmt(n.ins) : ''}${n.outs > 0.5 ? ' − التزامات ومواعيد ' + fmt(n.outs) : ''}${n.house > 0.5 ? ' − استوك ' + fmt(n.house) : ''}${n.days ? ' − مصروف يومي ' + n.days + ' يوم × ' + fmt(n.daily.v) : ''}`;
+  const tail = `معاك ${fmt(n.start)}${n.ins > 0.5 ? ' + جاي ' + fmt(n.ins) : ''}${n.outs > 0.5 ? ' − التزامات ومواعيد ' + fmt(n.outs) : ''}${n.house > 0.5 ? ' − استوك ' + fmt(n.house) : ''}${n.days && n.spend > 0.5 ? ' − مصروف يومي ' + n.days + ' يوم × ' + fmt(n.spend / n.days) : ''}`;
   return `<div class="hero-need ${n.short > 0.5 ? 'bad' : 'good'}" data-act="tab" data-tab="cash">
     <div class="hn-t">${n.short > 0.5 ? '⚠️' : '✅'} لحد آخر الشهر (${dayLabel(n.end)})
       <b class="num">${n.short > 0.5 ? 'محتاج ' + fmt(n.short) + ' ج كمان' : 'مكفي — هيفضل معاك ' + fmt(n.endBal)}</b></div>
@@ -3462,24 +3471,38 @@ function reportText(){
 /* ===================== توقّع الكاش فلو ===================== */
 /* متوسط صرفك اليومي الحقيقي (آخر 30 يوم) — ولو لسه مفيش تسجيلات، المسموح في اليوم.
    من غير (طلب ١٢-١٢-٢٠٢٦): استوك البيت (بيتحسب لوحده من قايمة الشراء — الشراء بالجملة كان بيكبّر اليوم)،
-   والمناسبات والهدايا (مش بتتكرر كل يوم — المناسبة الجاية تتكتب كموعد)، وفرق الخزنة. */
+   والمناسبات والهدايا (مش بتتكرر كل يوم — المناسبة الجاية تتكتب كموعد)، وفرق الخزنة.
+   وانت بتختار (طلب ١٣-١٢): أي تصنيف تشيله أو ترجّعه (fcCats)، وتكتب مبلغ لباقي الشهر لأي بند (fcAmt — للشهر ده بس) */
+const fcKey = () => { const p = periodOf(todayS()); return p.y + '-' + pad(p.m + 1); };
+const fcOn = id => { const v = (S.settings.fcCats || {})[id]; return v != null ? !!v : !spCats().events.includes(id); };
+const fcAmts = () => { const a = S.settings.fcAmt; return a && a.p === fcKey() ? (a.v || {}) : {}; };
 function avgDailySpend(){
-  const td = todayS(), from = addDays(td, -30), ev = new Set(spCats().events);
+  const td = todayS(), from = addDays(td, -30), ev = new Set(spCats().events), A = fcAmts();
+  const left = Math.max(1, diffDays(td, periodRange(periodOf(td)).end));
   const all = S.tx.filter(t => t.type === 'exp' && !t.dueId);
-  if(!all.length){ const o = summary(periodOf(td)); return {v:Math.max(0, o.perDay || 0), src:'budget'}; }
+  if(!all.length){ const o = summary(periodOf(td)), v = Math.max(0, o.perDay || 0); return {v, cur:v, left, src:'budget', top:[]}; }
   const first = all.map(t => t.date).sort()[0];
   const days = Math.min(30, Math.max(7, diffDays(first, td) + 1));
-  const T = all.filter(t => t.date > from && t.date <= td), skip = t => t.cashDiff || t.cat === 'house' || ev.has(t.cat || 'other');
-  const by = expByCat(T.filter(t => !skip(t))), top = Object.keys(by).sort((a, b) => by[b] - by[a]).map(id => ({id, name:catOf(id).name, v:by[id] / days}));
-  return {v:sum(T.filter(t => !skip(t)), t => t.amount) / days, src:'actual', days, top,
-    house:sum(T.filter(t => !t.cashDiff && t.cat === 'house'), t => t.amount), events:sum(T.filter(t => !t.cashDiff && t.cat !== 'house' && ev.has(t.cat || 'other')), t => t.amount),
-    cash:sum(T.filter(t => t.cashDiff), t => t.amount)};
+  const T = all.filter(t => t.date > from && t.date <= td && !t.cashDiff && t.cat !== 'house' && t.cat !== 'cashdiff');
+  const by = {}; T.forEach(t => { const k = t.cat || 'other'; by[k] = (by[k] || 0) + t.amount; });
+  Object.keys(A).forEach(id => { if(id !== 'house' && by[id] == null && S.cats.some(c => c.id === id)) by[id] = 0; });
+  const top = Object.keys(by).sort((a, b) => by[b] - by[a]).map(id => {
+    const c = catOf(id), on = fcOn(id), avg = by[id] / days, custom = A[id] != null ? +A[id] : null;
+    return {id, name:c.name, icon:c.icon, on, avg, custom, total:on ? (custom != null ? custom : avg * left) : 0};
+  });
+  const on = top.filter(x => x.on);
+  return {v:sum(on, x => x.avg), cur:sum(on, x => x.total) / left, left, src:'actual', days, top,
+    house:sum(all.filter(t => t.date > from && t.date <= td && !t.cashDiff && t.cat === 'house'), t => t.amount),
+    events:sum(top.filter(x => !x.on && ev.has(x.id)), x => x.avg * days),
+    cash:sum(all.filter(t => t.date > from && t.date <= td && t.cashDiff), t => t.amount)};
 }
-/* استوك البيت في التوقع: الشهر الحالي = قايمة الشراء لآخر الشهر متقسمة على الأيام الباقية،
-   والشهور اللي بعده = تكلفة الاستوك الشهرية متقسمة على أيام الشهر */
+/* استوك البيت في التوقع: الشهر الحالي = قايمة الشراء لآخر الشهر (أو المبلغ اللي كتبته) متقسمة على الأيام الباقية،
+   والشهور اللي بعده = تكلفة الاستوك الشهرية متقسمة على أيام الشهر — ولو شلته من الحسبة يبقى صفر */
 function houseDaily(){
-  const td = todayS(), r = periodRange(periodOf(td)), o = summary(periodOf(td)), left = Math.max(1, diffDays(td, r.end)), mon = houseMonthlyCost();
-  return {cur:o.houseToBuy || 0, end:r.end, at:d => d <= r.end ? (o.houseToBuy || 0) / left : mon / Math.max(28, diffDays(periodRange(periodOf(d)).start, periodRange(periodOf(d)).end) + 1)};
+  const td = todayS(), r = periodRange(periodOf(td)), o = summary(periodOf(td)), left = Math.max(1, diffDays(td, r.end)), on = fcOn('house');
+  const A = fcAmts(), list = o.houseToBuy || 0, cur = !on ? 0 : A.house != null ? +A.house : list, mon = on ? houseMonthlyCost() : 0;
+  return {cur, list, on, custom:A.house != null ? +A.house : null, end:r.end,
+    at:d => d <= r.end ? cur / left : mon / Math.max(28, diffDays(periodRange(periodOf(d)).start, periodRange(periodOf(d)).end) + 1)};
 }
 /* الرصيد يوم بيوم لـ N يوم قدام:
    الفلوس كلها دلوقتي (الحر + المحجوز) + المرتبات − الالتزامات − الأقساط − مواعيد السداد
@@ -3540,9 +3563,9 @@ function forecast(N, withRecv){
       if(e.goal){ e.a = -Math.min(-e.a, remG[e.goal]); remG[e.goal] += e.a; if(e.a > -0.5) continue; }
       bal += e.a; ev.push(e);
     }
-    const hs = H.at(date);
-    bal -= daily.v + hs;
-    pts.push({date, bal, ev, hs});
+    const hs = H.at(date), ds = date <= H.end ? daily.cur : daily.v;
+    bal -= ds + hs;
+    pts.push({date, bal, ev, hs, ds});
   }
   const min = pts.reduce((m, x) => x.bal < m.bal ? x : m, pts[0]);
   const firstNeg = pts.find(x => x.bal < 0) || null;
@@ -3559,7 +3582,7 @@ function monthEndNeed(){
   const min = pts.reduce((m, x) => x.bal < m.bal ? x : m, pts[0]);
   return {end, days, start:F.start, daily:F.daily,
     ins:sum(evs.filter(e => e.a > 0), e => e.a), outs:-sum(evs.filter(e => e.a < 0), e => e.a),
-    spend:F.daily.v * days, house:sum(pts, x => x.hs || 0), endBal:last.bal, short:Math.max(0, -min.bal), minDate:min.date};
+    spend:sum(pts, x => x.ds || 0), house:sum(pts, x => x.hs || 0), endBal:last.bal, short:Math.max(0, -min.bal), minDate:min.date};
 }
 function cashSuggestions(F){
   const out = [], neg = F.firstNeg, days = neg ? Math.max(1, diffDays(todayS(), neg.date)) : 0;
@@ -3626,6 +3649,32 @@ AFTER.cash = () => {
   hit.addEventListener('mousemove', show); hit.addEventListener('mouseleave', hide);
   hit.addEventListener('touchstart', show, {passive:true}); hit.addEventListener('touchmove', show, {passive:true}); hit.addEventListener('touchend', () => setTimeout(hide, 1800));
 };
+/* لحد آخر الشهر — انت بتختار هتصرف في إيه (طلب ١٣-١٢-٢٠٢٦):
+   كل تصنيف صرفت فيه آخر 30 يوم: ✓ يدخل الحسبة بمتوسطه × الأيام الباقية، أو اكتب مبلغ لباقي الشهر بإيدك */
+function fcPickHtml(){
+  const n = monthEndNeed(); if(!n) return '';
+  const D = n.daily, H = houseDaily(), left = D.left;
+  const row = (id, icon, name, on, hint, total, custom) => `<div class="fc-row${on ? '' : ' off'}">
+    <button type="button" class="chip ${on ? 'on' : ''}" data-act="fcCat" data-id="${id}">${on ? '✓' : '＋'} ${icon} ${esc(name)}</button>
+    <span class="muted fc-h">${hint}</span>
+    <input class="fc-in num" type="text" inputmode="decimal" data-fcamt="${id}" value="${custom != null ? fmtQ(custom) : ''}" placeholder="${on ? fmt(total) : '0'}"></div>`;
+  const rows = [row('house', '🧺', 'استوك البيت', H.on, H.on ? `قايمة الشراء ${fmt(H.list)}` : 'مش محسوب', H.list, H.custom)]
+    .concat((D.top || []).map(x => row(x.id, x.icon, x.name, x.on, x.avg > 0.5 ? `${fmt(x.avg)}/يوم × ${left}` : 'مكتوب بإيدك', x.avg * left, x.custom)));
+  return `<div class="card" data-l="fcPick"><h3>🧮 لحد آخر الشهر — اختار هتصرف في إيه</h3>
+    <div class="muted" style="line-height:1.7; margin-bottom:8px">دوس على البند يدخل أو يخرج من الحسبة. وفي الخانة اكتب هتصرف فيه كام لحد ${dayLabel(n.end)} (<span class="num">${left}</span> يوم) — لو سبتها فاضية بياخد متوسطك.</div>
+    <div class="fc-top ${n.short > 0.5 ? 'bad' : 'good'}">${n.short > 0.5 ? `⚠️ محتاج <b class="num">${fmt(n.short)}</b> ج كمان` : `✅ مكفي — هيفضل معاك <b class="num">${fmt(n.endBal)}</b>`}</div>
+    ${rows.join('')}
+    <div class="fc-sum">
+      <div class="kv"><span>معاك (شامل المحجوز)</span><b class="num">${fmt(n.start)}</b></div>
+      ${n.ins > 0.5 ? `<div class="kv"><span>جاي</span><b class="num pos">+${fmt(n.ins)}</b></div>` : ''}
+      ${n.outs > 0.5 ? `<div class="kv"><span>التزامات ومواعيد</span><b class="num">−${fmt(n.outs)}</b></div>` : ''}
+      ${n.house > 0.5 ? `<div class="kv"><span>استوك</span><b class="num">−${fmt(n.house)}</b></div>` : ''}
+      <div class="kv"><span>المصاريف اللي اخترتها</span><b class="num">−${fmt(n.spend)}</b></div>
+      <div class="kv" style="font-weight:700"><span>${n.short > 0.5 ? '⚠️ محتاج كمان' : '✅ هيفضل معاك'}</span><b class="num ${n.short > 0.5 ? 'neg' : 'pos'}">${fmt(n.short > 0.5 ? n.short : n.endBal)}</b></div>
+    </div>
+    <div class="muted" style="margin-top:6px">🎁 مناسبة جاية؟ اكتب مبلغها في خانة المناسبات هنا، أو ضيفها في المواعيد بتاريخها. والأرقام اللي بتكتبها بتتمسح لوحدها أول الشهر الجاي.</div>
+    ${Object.keys(fcAmts()).length || Object.keys(S.settings.fcCats || {}).length ? `<button class="btn sm" data-act="fcReset" style="margin-top:8px">↺ رجّع الاختيارات زي الأول</button>` : ''}</div>`;
+}
 PAGES.cash = function(){
   const N = S.settings.fcDays === 30 ? 30 : 60, withRecv = !!S.settings.fcRecv;
   let h = `<div class="row" style="margin-bottom:10px"><h2 style="font-size:19px">📈 الكاش فلو</h2><button class="btn sm" data-act="tab" data-tab="home">رجوع</button></div>`;
@@ -3636,10 +3685,9 @@ PAGES.cash = function(){
     ${neg ? `<div class="alert bad"><span class="ic">⚠️</span><span class="tx">متوقع رصيدك يقع تحت الصفر <b>${dayLabel(neg.date)}</b> (بعد <b class="num">${diffDays(todayS(), neg.date)}</b> يوم). أقل نقطة <b class="num">${fmt(F.min.bal)}</b> يوم ${dayLabel(F.min.date)}.</span></div>`
       : `<div class="alert ${F.min.bal < F.daily.v * 7 ? 'warn' : 'good'}"><span class="ic">${F.min.bal < F.daily.v * 7 ? '🟡' : '✅'}</span><span class="tx">رصيدك هيفضل موجب. أقل نقطة <b class="num">${fmt(F.min.bal)}</b> يوم ${dayLabel(F.min.date)}${F.min.bal < F.daily.v * 7 ? ' — ده أقل من مصروف أسبوع، خلي بالك.' : '.'}</span></div>`}
     ${cashChart(F)}
-    <div class="muted" style="line-height:1.8; margin-top:6px">حرّك صباعك على الرسم تشوف رصيد كل يوم. بنفترض إنك بتصرف حوالي <b class="num">${fmt(F.daily.v)}</b> ج في اليوم (${F.daily.src === 'actual' ? 'متوسط آخر ' + F.daily.days + ' يوم من تسجيلاتك' : 'المسموح في اليوم حسب الخطة'})${F.daily.src === 'actual' ? ` من غير ${[['الاستوك', F.daily.house], ['المناسبات والهدايا', F.daily.events], ['فرق الخزنة', F.daily.cash]].filter(x => x[1] > 0.5).map(x => `${x[0]} (<span class="num">${fmt(x[1])}</span>)`).join(' و') || 'الاستوك والمناسبات'}` : ''}، + الاستوك من قايمة الشراء (<b class="num">${fmt(F.house.cur)}</b> لآخر الشهر)، وإن المرتب والالتزامات والأقساط والمواعيد والتحويش هيمشوا في ميعادهم.
-      ${F.daily.top && F.daily.top.length ? `<br>الـ <span class="num">${fmt(F.daily.v)}</span> في اليوم: ${F.daily.top.slice(0, 6).map(x => `${esc(x.name)} <span class="num">${fmt(x.v)}</span>`).join(' · ')}${F.daily.top.length > 6 ? ' · …' : ''}` : ''}
-      <br>🎁 عندك مناسبة جاية؟ اكتبها في المواعيد كمناسبة بمبلغها عشان تدخل في الحسبة.</div>
+    <div class="muted" style="line-height:1.8; margin-top:6px">حرّك صباعك على الرسم تشوف رصيد كل يوم. الصرف لآخر الشهر حسب اختياراتك تحت، وبعد كده متوسطك <b class="num">${fmt(F.daily.v)}</b> ج في اليوم (${F.daily.src === 'actual' ? 'آخر ' + F.daily.days + ' يوم من تسجيلاتك' : 'المسموح في اليوم حسب الخطة'}) + الاستوك، والمرتب والالتزامات والأقساط والمواعيد والتحويش في ميعادهم.</div>
     <label class="switch" style="margin-top:8px"><input type="checkbox" data-act="fcRecv" ${withRecv ? 'checked' : ''}> احسب الفلوس اللي هترجعلي من الناس</label></div>`;
+  h += fcPickHtml();
   const sug = cashSuggestions(F);
   if(sug.length) h += `<div class="card"><h3>💡 تتجنب العجز إزاي</h3>${sug.map(t => `<div class="alert info"><span class="tx">${t}</span></div>`).join('')}</div>`;
   const evs = F.pts.slice(1).filter(x => x.ev.length);
@@ -5169,6 +5217,8 @@ const ACT = {
     if(amt >= 100) setTimeout(() => allocateExtra(amt, todayS()), 60);
   },
   fcDays:(d) => { S.settings.fcDays = +d.v; save(); },
+  fcCat:(d) => { const m = Object.assign({}, S.settings.fcCats || {}); m[d.id] = !fcOn(d.id); S.settings.fcCats = m; save(); },
+  fcReset:() => { delete S.settings.fcCats; delete S.settings.fcAmt; save(); },
   emergencyGoal:(d) => { TAB = 'goals'; render(); const dl = addMonths(periodOf(todayS()), 12); goalForm(null, {name:'صندوق الطوارئ', icon:'🛟', target:+d.t, deadline:dl.y + '-' + pad(dl.m + 1), kind:'emergency'}); },
   donutMode:(d) => { S.settings.donutMode = d.v; save(); },
   goShop:() => { TAB = 'stock'; SUB.stock = 'shop'; render(); window.scrollTo(0, 0); },
@@ -5573,6 +5623,7 @@ document.addEventListener('change', e => {
   if(el.hasAttribute('data-junit')){ jardUnitChanged(el, el.dataset.prev || (el.value === 'pack' ? 'base' : 'pack')); if(el.closest('#jardForm')) jardDraftSave(); return; }
   if(el.dataset.act === 'cycleDay'){ setCycleDay(+el.value); save(); toast('اتغيّر بداية الشهر'); }
   if(el.dataset.act === 'fcRecv'){ S.settings.fcRecv = el.checked; save(); return; }
+  if(el.dataset.fcamt){ const v = el.value.trim(), A = Object.assign({}, fcAmts()); if(v === '') delete A[el.dataset.fcamt]; else { A[el.dataset.fcamt] = Math.max(0, num(v)); if(!fcOn(el.dataset.fcamt)) S.settings.fcCats = Object.assign({}, S.settings.fcCats || {}, {[el.dataset.fcamt]:true}); } S.settings.fcAmt = {p:fcKey(), v:A}; save(); return; }
   if(el.dataset.act === 'rollDebts'){ const g = byId(S.goals, el.dataset.id); if(g){ g.rollDebts = el.checked; save(); } }
 });
 document.addEventListener('input', e => {

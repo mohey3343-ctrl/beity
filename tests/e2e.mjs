@@ -1953,9 +1953,28 @@ await test('لحد آخر الشهر: الاستوك بالجملة والمنا
     const n = monthEndNeed(), home = $('.hero-need').innerText;
     ACT.tab({ tab: 'cash' }); const cash = $('#view').innerText;
     return { daily: n.daily.v, house: Math.round(n.house) === Math.round(summary(periodOf(todayS())).houseToBuy),
-      home: /مصروف يومي 22 يوم × 100/.test(home), cash: /من غير الاستوك/.test(cash) && /المواعيد كمناسبة/.test(cash) };
+      home: /مصروف يومي 22 يوم × 100/.test(home), cash: /اختار هتصرف في إيه/.test(cash) && /ضيفها في المواعيد/.test(cash) };
   });
   assert.deepEqual(r, { daily: 100, house: true, home: true, cash: true });
+});
+
+await test('لحد آخر الشهر: بتختار البنود وتكتب مبلغ لباقي الشهر والحسبة بتتغير', async page => {
+  const r = await ev(page, () => {
+    S.cashCounts.push({ id: 'c', ts: 1, date: '2026-10-08', amount: 5000 });
+    S.tx.push({ id: 'e', ts: 2, type: 'exp', cat: 'other', amount: 700, date: '2026-10-09' },
+      { id: 'f', ts: 3, type: 'exp', cat: 'fun', amount: 1400, date: '2026-10-09' },
+      { id: 'g', ts: 4, type: 'exp', cat: 'gifts', amount: 700, date: '2026-10-09' });
+    save(); ACT.tab({ tab: 'cash' });
+    const a = Math.round(monthEndNeed().spend);                     // (700 + 1400) / 7 × 22 = 6,600 — من غير الهدايا
+    $('[data-act="fcCat"][data-id="fun"]').click();                  // شيل الخروجات
+    const b = Math.round(monthEndNeed().spend);                      // 100 × 22 = 2,200
+    const inp = $('[data-fcamt="gifts"]'); inp.value = '800'; inp.dispatchEvent(new Event('change', { bubbles: true }));   // مناسبة بـ800 — بتدخل لوحدها
+    const c = Math.round(monthEndNeed().spend);
+    const cardOk = /محتاج|مكفي/.test($('[data-l="fcPick"]').innerText);
+    ACT.fcReset();
+    return { a, b, c, cardOk, back: Math.round(monthEndNeed().spend) };
+  });
+  assert.deepEqual(r, { a: 6600, b: 2200, c: 3000, cardOk: true, back: 6600 });
 });
 
 await test('الحسابات المتخزنة مؤقتًا بتتحدّث بعد أي تسجيل', async page => {
