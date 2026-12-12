@@ -727,7 +727,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-10 · 12:00';
+const APP_VER = '2026-12-12 · 18:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -1235,11 +1235,19 @@ function goalRequired(g){
 const curKey = () => { const p = periodOf(todayS()); return p.y + '-' + pad(p.m + 1); };
 /* الهدف أو الجمعية ليهم "يبدأ من شهر" — قبله مش بيتخصموا من خطة الشهر */
 const goalNotStarted = g => !!(g.start && curKey() < g.start);
+/* الجمعية: أقساطك اللي دفعتها (من غير القبض)، وشهر القبض حسب ترتيب اسمك (الافتراضي آخر اسم) */
+const gPaid = g => (g.initial || 0) + sum(S.tx.filter(t => t.type === 'save' && t.goalId === g.id && t.amount > 0), t => t.amount);
+function gPayP(g){
+  if(g.turn >= 1 && g.start){ const sp = g.start.split('-').map(Number), e = addMonths({y:sp[0], m:sp[1] - 1}, Math.min(g.turn, g.months || g.turn) - 1); return e.y + '-' + pad(e.m + 1); }
+  return g.deadline;
+}
+const gDone = g => !!g.doneOn || (!!g.gotOn && gPaid(g) >= (g.target || 0) - 0.5);
 function goalMonthlyAt(g, key){
   if(g.doneOn) return 0;
   if(g.start && key < g.start) return 0;
   if(key > g.deadline) return 0;
-  const left = (g.target || 0) - goalSaved(g);
+  // الجمعية: القسط بيكمّل لحد آخر شهر حتى لو قبضت بدري — بنعدّ الأقساط اللي اتدفعت بس
+  const left = (g.target || 0) - (g.kind === 'gameya' ? gPaid(g) : goalSaved(g));
   if(left < 0.5) return 0;
   return g.kind === 'gameya' ? g.monthly : Math.min(g.monthly > 0 ? g.monthly : goalRequired(g), left);
 }
@@ -3489,8 +3497,12 @@ function forecast(N, withRecv){
     S.goals.forEach(g => {
       let need = goalMonthlyAt(g, p.y + '-' + pad(p.m + 1));
       if(isCur) need -= sum(S.tx.filter(t => t.type === 'save' && t.goalId === g.id && t.date >= r.start && t.date <= r.end), t => t.amount);
-      const d = at(payday || r.start);
-      if(need > 1 && d <= end) evs.push({date:d, n:(g.icon || '🎯') + ' تحويش ' + g.name, a:-need, goal:g.id});
+      const d = at(g.kind === 'gameya' && g.day ? dueDateIn(r, g.day) : (payday || r.start));
+      if(need > 1 && d <= end) evs.push({date:d, n:(g.icon || '🎯') + (g.kind === 'gameya' ? ' قسط ' : ' تحويش ') + g.name, a:-need, goal:g.id});
+      // قبض الجمعية في شهره
+      if(g.kind === 'gameya' && !g.gotOn && !g.doneOn && gPayP(g) === p.y + '-' + pad(p.m + 1)){
+        const dp = at(dueDateIn(r, g.day || 10)); if(dp <= end) evs.push({date:dp, n:'🪙 قبض ' + g.name, a:g.target || 0});
+      }
     });
   }
   activeDues().forEach(d => {
@@ -3503,7 +3515,7 @@ function forecast(N, withRecv){
   if(withRecv) activeRecvs().forEach(rv => recvSchedule(rv).forEach(it => { if(it.left > 0.5 && it.date >= tom && it.date <= end) evs.push({date:it.date, n:'🤝 ' + rv.name, a:it.left}); }));
   evs.sort((x, y) => x.date < y.date ? -1 : x.date > y.date ? 1 : y.a - x.a);
   const rem = {}; S.debts.forEach(x => rem[x.id] = debtRemaining(x));
-  const remG = {}; S.goals.forEach(g => remG[g.id] = Math.max(0, (g.target || 0) - goalSaved(g)));
+  const remG = {}; S.goals.forEach(g => remG[g.id] = Math.max(0, (g.target || 0) - (g.kind === 'gameya' ? gPaid(g) : goalSaved(g))));
   const pts = [{date:td, bal:start, ev:[]}];
   let bal = start, k = 0;
   for(let i = 1; i <= N; i++){
@@ -4588,6 +4600,7 @@ function gameyaForm(id){
   let body = Fd.text('name', 'اسم الجمعية', g ? g.name : 'جمعية', 'autofocus');
   body += `<div class="fld2">${Fd.num('monthly', 'القسط الشهري', g ? g.monthly : '')}${Fd.num('months', 'عدد الشهور', g ? g.months : 10, 'data-int data-max="60"')}</div>`;
   body += `<div class="fld2">${Fd.month('start', 'أول قسط شهر', g ? g.start : cp.y + '-' + pad(cp.m + 1))}${g ? '' : Fd.num('paidBefore', 'دفعت كام قسط قبل كده', '', 'data-int')}</div>`;
+  body += `<div class="fld2"><label class="fld"><span>هتقبض في شهر (اسمك رقم كام)</span><select name="turn" data-gturn="${g && g.turn ? g.turn : ''}"></select></label>${Fd.day('day', 'يوم القسط والقبض', g && g.day ? g.day : 10)}</div>`;
   body += `<div class="muted" data-gm style="margin:-4px 0 10px"></div>`;
   body += Fd.text('note', 'ملاحظة', g ? g.note : '', 'placeholder="مثلاً: هقبضها لمقدّم العربية"');
   body += Fd.foot(g ? 'حفظ' : 'إضافة', g ? {act:'delGoal', id:g.id} : null);
@@ -4598,37 +4611,47 @@ function gameyaForm(id){
     if(!need(/^\d{4}-\d{2}$/.test(v.start), 'اختار شهر البداية')) return false;
     const sp = v.start.split('-').map(Number), endP = addMonths({y:sp[0], m:sp[1] - 1}, n - 1);
     const o = g || {id:uid(), createdAt:todayS(), kind:'gameya', icon:'🪙', rollDebts:false};
-    Object.assign(o, {name:v.name.trim() || 'جمعية', monthly:m, months:n, start:v.start, target:m * n, deadline:endP.y + '-' + pad(endP.m + 1), note:v.note.trim()});
+    const turn = Math.max(1, Math.min(n, Math.round(num(v.turn)) || n));
+    Object.assign(o, {name:v.name.trim() || 'جمعية', monthly:m, months:n, start:v.start, target:m * n, deadline:endP.y + '-' + pad(endP.m + 1), note:v.note.trim(), turn, day:+v.day || 10});
     if(!g){ o.initial = Math.max(0, Math.round(num(v.paidBefore))) * m; S.goals.push(o); }
-    save(); toast(`اتحفظ — هتقبض ${fmt(m * n)} في ${monthName(o.deadline)}`);
+    save(); toast(`اتحفظ — هتقبض ${fmt(m * n)} في ${monthName(gPayP(o))}`);
   });
   const upd = () => {
     const m = num($('#sheetBody [name="monthly"]').value), n = Math.round(num($('#sheetBody [name="months"]').value)), st = $('#sheetBody [name="start"]').value;
     const el = $('#sheetBody [data-gm]'); if(!el) return;
-    if(m > 0 && n > 1 && /^\d{4}-\d{2}$/.test(st)){ const sp = st.split('-').map(Number), e = addMonths({y:sp[0], m:sp[1] - 1}, n - 1); el.innerHTML = `هتقبض <b class="num">${fmt(m * n)}</b> ج في <b>${MONTHS[e.m]} ${e.y}</b>`; }
-    else el.textContent = '';
+    // قايمة "هتقبض في شهر": اسم 1 = أول شهر … آخر اسم = آخر شهر
+    const ts = $('#sheetBody [name="turn"]');
+    if(ts && n > 1 && /^\d{4}-\d{2}$/.test(st)){
+      const sp = st.split('-').map(Number), cur = +ts.value || +ts.dataset.gturn || n;
+      ts.innerHTML = Array.from({length:Math.min(n, 60)}, (_, i) => { const e = addMonths({y:sp[0], m:sp[1] - 1}, i); return `<option value="${i + 1}" ${i + 1 === Math.min(cur, n) ? 'selected' : ''}>اسم ${i + 1} — ${MONTHS[e.m]} ${e.y}${i + 1 === n ? ' (آخر اسم)' : ''}</option>`; }).join('');
+    }
+    if(m > 0 && n > 1 && /^\d{4}-\d{2}$/.test(st)){
+      const sp = st.split('-').map(Number), k = Math.min(n, +(ts && ts.value) || n), e = addMonths({y:sp[0], m:sp[1] - 1}, k - 1), last = addMonths({y:sp[0], m:sp[1] - 1}, n - 1);
+      el.innerHTML = `هتقبض <b class="num">${fmt(m * n)}</b> ج في <b>${MONTHS[e.m]} ${e.y}</b>${k < n ? ` — وبتكمّل القسط لحد ${MONTHS[last.m]} ${last.y}` : ''}`;
+    }else el.textContent = '';
   };
-  document.querySelectorAll('#sheetBody input').forEach(x => x.addEventListener('input', upd)); upd();
+  document.querySelectorAll('#sheetBody input, #sheetBody select').forEach(x => { x.addEventListener('input', upd); x.addEventListener('change', upd); }); upd();
 }
 function gameyaCard(g){
-  const saved = goalSaved(g), target = g.target || 0, k = Math.min(g.months, Math.floor(saved / g.monthly + 0.01));
-  const r = periodRange(periodOf(todayS())), thisM = sum(S.tx.filter(t => t.type === 'save' && t.goalId === g.id && t.date >= r.start && t.date <= r.end), t => t.amount);
-  const started = curKey() >= g.start, full = saved >= target - 0.5;
-  const pct = target ? Math.min(100, saved / target * 100) : 0;
+  const paid = gPaid(g), target = g.target || 0, k = Math.min(g.months, Math.floor(paid / g.monthly + 0.01)), payP = gPayP(g);
+  const r = periodRange(periodOf(todayS())), thisM = sum(S.tx.filter(t => t.type === 'save' && t.goalId === g.id && t.amount > 0 && t.date >= r.start && t.date <= r.end), t => t.amount);
+  const started = curKey() >= g.start, full = paid >= target - 0.5, done = gDone(g), got = !!g.gotOn || !!g.doneOn;
+  const pct = target ? Math.min(100, paid / target * 100) : 0;
+  const canGet = !got && (full || curKey() >= payP);
   let status;
-  if(g.doneOn) status = `🎉 قبضت الجمعية ${dayLabel(g.doneOn)}.`;
-  else if(full) status = `✅ كملت الأقساط كلها — فلوسك جاهزة <b class="num">${fmt(saved)}</b> ج.`;
-  else if(!started) status = `⏳ هتبدأ ${monthName(g.start)}.`;
+  if(done) status = `🎉 خلصت الجمعية: قبضت${g.gotOn ? ' ' + dayLabel(g.gotOn) : g.doneOn ? ' ' + dayLabel(g.doneOn) : ''} ودفعت كل الأقساط.`;
+  else if(got) status = `✅ قبضت ${dayLabel(g.gotOn)} — فاضل <b class="num">${g.months - k}</b> قسط (<b class="num">${fmt(target - paid)}</b> ج) لحد ${monthName(g.deadline)}.`;
+  else if(!started) status = `⏳ هتبدأ ${monthName(g.start)}، وهتقبض ${monthName(payP)}.`;
   else if(thisM >= g.monthly - 0.5) status = `✅ قسط الشهر ده اتدفع.`;
   else status = `⏳ قسط الشهر ده لسه (<b class="num">${fmt(g.monthly - Math.max(0, thisM))}</b> ج).`;
+  const btns = done ? '' : `<div class="btns" style="margin-top:10px">${!full ? `<button class="btn primary" style="flex:1" data-act="goalMove" data-id="${g.id}" data-s="1">دفعت القسط</button>` : ''}${canGet ? `<button class="btn ${full ? 'primary' : ''}" style="flex:1" data-act="gameyaPayout" data-id="${g.id}">قبضت الجمعية</button>` : ''}</div>`;
   return `<div class="card"><div class="goal-hero"><div class="ring" style="--p:${pct}"><b class="num">${k}/${g.months}</b></div>
       <div style="flex:1"><h3 style="margin:0">🪙 ${esc(g.name)}</h3>
         <div class="muted">قسط <b class="num">${fmt(g.monthly)}</b> × <b class="num">${g.months}</b> شهر · من ${monthName(g.start)} لـ ${monthName(g.deadline)}</div></div>
       <button class="btn sm" data-act="goalForm" data-id="${g.id}">تعديل</button></div>
-    <div class="kv"><span>هتقبض</span><b>${money(target)}</b></div>
-    <div class="kv"><span>دفعت لحد دلوقتي</span><b>${money(saved, 'pos')}</b></div>
-    <div class="note">${status}${g.note ? '<br>📝 ' + esc(g.note) : ''}</div>
-    ${g.doneOn ? '' : `<div class="btns" style="margin-top:10px">${full ? `<button class="btn primary" style="flex:1" data-act="gameyaPayout" data-id="${g.id}">قبضت الجمعية</button>` : `<button class="btn primary" style="flex:1" data-act="goalMove" data-id="${g.id}" data-s="1">دفعت القسط</button>`}</div>`}</div>`;
+    <div class="kv"><span>هتقبض${g.turn ? ` (اسم ${g.turn})` : ''}</span><b>${money(target)} <span class="muted" style="font-weight:400">${got ? '— قبضت ✓' : 'في ' + monthName(payP)}</span></b></div>
+    <div class="kv"><span>دفعت لحد دلوقتي</span><b>${money(paid, 'pos')}</b></div>
+    <div class="note">${status}${g.note ? '<br>📝 ' + esc(g.note) : ''}</div>${btns}</div>`;
 }
 function goalMove(id, sign){
   const g = byId(S.goals, id);
@@ -5116,10 +5139,11 @@ const ACT = {
   donutPick,
   gameyaForm:(d) => gameyaForm(d.id),
   gameyaPayout:(d) => {
-    const g = byId(S.goals, d.id), amt = goalSaved(g);
-    if(!confirm(`قبضت ${fmt(amt)} ج؟ هيرجعوا لرصيدك.`)) return;
+    const g = byId(S.goals, d.id), amt = g.target || goalSaved(g), early = gPaid(g) < (g.target || 0) - 0.5;
+    if(!confirm(`قبضت ${fmt(amt)} ج؟ هيدخلوا رصيدك.${early ? `\nوهتكمّل القسط ${fmt(g.monthly)} كل شهر لحد ${monthName(g.deadline)}.` : ''}`)) return;
     S.tx.push({id:uid(), ts:Date.now(), type:'save', goalId:g.id, amount:-amt, note:'قبض الجمعية', date:todayS()});
-    g.doneOn = todayS(); save(); toast('🎉 مبروك');
+    g.gotOn = todayS(); if(!early) g.doneOn = todayS();
+    save(); toast('🎉 مبروك');
     if(amt >= 100) setTimeout(() => allocateExtra(amt, todayS()), 60);
   },
   fcDays:(d) => { S.settings.fcDays = +d.v; save(); },

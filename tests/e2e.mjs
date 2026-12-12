@@ -1822,6 +1822,29 @@ await test('الأهداف والجمعية: المطلوب الشهري ومي�
   assert.deepEqual(r, [48667, 2000]);   // (850,000 − 120,000) ÷ 15 شهر (أكتوبر 2026 ← ديسمبر 2027)
 });
 
+await test('جمعية بتقبض بدري (اسم 2): شهر القبض في الكاش فلو، والقسط بيكمّل بعد القبض لحد آخر شهر', async page => {
+  await ev(page, () => { ACT.tab({ tab: 'goals' }); gameyaForm(); });
+  await fill(page, 'name', 'جمعية 5000'); await fill(page, 'monthly', 5000); await fill(page, 'months', 10);
+  await page.selectOption('#sheetBody [data-mp="start"][data-mpk="y"]', '2026'); await page.selectOption('#sheetBody [data-mp="start"][data-mpk="m"]', '10');
+  await page.selectOption('#sheetBody [name="turn"]', '2');
+  assert.match(await page.textContent('#sheetBody [data-gm]'), /هتقبض 50,000 ج في نوفمبر 2026 — وبتكمّل القسط لحد يوليو 2027/);
+  await page.selectOption('#sheetBody [name="day"]', '10');
+  await submit(page);
+  const g = await ev(page, () => { const g = S.goals[0]; return [g.turn, g.day, gPayP(g), g.deadline]; });
+  assert.deepEqual(g, [2, 10, '2026-11', '2027-07']);
+  // الكاش فلو: قسط يوم 10 كل شهر، والقبض +50,000 يوم 10 نوفمبر
+  const F = await ev(page, () => forecast(70, false).pts.flatMap(p => p.ev.map(e => [p.date, Math.round(e.a), e.n])).filter(x => /جمعية/.test(x[2])));
+  assert.deepEqual(F.map(x => [x[0], x[1]]), [['2026-10-10', -5000], ['2026-11-10', 5000 * 10], ['2026-11-10', -5000], ['2026-12-10', -5000]]);
+  // دفع قسط أكتوبر وقبض بدري (بنغيّر الترتيب لاسم 1 عشان النهارده أكتوبر)
+  await ev(page, () => { const g = S.goals[0]; g.turn = 1; S.tx.push({ id: 'q1', ts: 1, type: 'save', goalId: g.id, amount: 5000, date: '2026-10-09' }); save(); });
+  assert.match(await page.textContent('#view'), /قبضت الجمعية/);
+  await page.click('[data-act="gameyaPayout"]');
+  const r = await ev(page, () => { const g = S.goals[0]; return [!!g.gotOn, !!g.doneOn, gPaid(g), goalMonthlyAt(g, '2026-11'), goalMonthlyAt(g, '2027-07'), goalMonthlyAt(g, '2027-08'), Math.round(cashBalance().value)]; });
+  assert.deepEqual(r.slice(0, 6), [true, false, 5000, 5000, 5000, 0]);
+  assert.match(await page.textContent('#view'), /قبضت النهاردة — فاضل 9 قسط \(45,000 ج\)/);
+  assert.match(await page.textContent('#view'), /دفعت القسط/);
+});
+
 await test('فلوس ليا: التقسيط على دفعات والاستلام', async page => {
   await ev(page, () => { ACT.tab({ tab: 'bills' }); ACT.sub({ k: 'bills', v: 'recv' }); });
   await page.click('[data-act="recvForm"]');
