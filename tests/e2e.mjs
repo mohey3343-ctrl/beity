@@ -863,13 +863,13 @@ await test('خطة الشهر: الاستوك = اللي اتصرف + اللي �
     save(); const o = summary(VIEW);
     return [o.houseSpent, Math.round(o.houseToBuy), Math.round(o.houseReserved), Math.round(o.houseMonthly), Math.round(sum(shopList(), x => x.cost))];
   });
-  // من 9 لـ 31 أكتوبر = 23 يوم + 3 احتياطي = 26 كيلو، عندك 7 → تشتري 19 × 10 = 190 — نفس قايمة الشراء بالظبط
-  assert.deepEqual(r, [50, 190, 240, 300, 190]);
+  // من بكرة (10) لـ 31 أكتوبر = 22 يوم (النهاردة مش في الحسبة) + 3 احتياطي = 25 كيلو، عندك 7 → تشتري 18 × 10 = 180 — نفس قايمة الشراء بالظبط
+  assert.deepEqual(r, [50, 180, 230, 300, 180]);
   // "أشتري إيه" على شهر كامل: القايمة 30 يوم، بس خطة الشهر بتحسب لآخر الشهر بس
   const r2 = await ev(page, () => { S.settings.coverMode = 'month'; save(); EPOCH++; return [Math.round(summary(VIEW).houseToBuy), Math.round(sum(shopList(), x => x.cost))]; });
-  assert.deepEqual(r2, [190, 260]);
+  assert.deepEqual(r2, [180, 260]);
   await ev(page, () => { ACT.tab({ tab: 'stock' }); ACT.sub({ k: 'stock', v: 'shop' }); });
-  assert.match(await page.textContent('body'), /لآخر الشهر المالي \(23 يوم\) هتحتاج بـ 190/);
+  assert.match(await page.textContent('body'), /لآخر الشهر المالي \(22 يوم\) هتحتاج بـ 180/);
 });
 
 await test('خطة الشهر: المواعيد بتتخصم بس لما تشيل فعلًا', async page => {
@@ -1975,6 +1975,21 @@ await test('لحد آخر الشهر: بتختار البنود وتكتب مب�
     return { a, b, c, cardOk, back: Math.round(monthEndNeed().spend) };
   });
   assert.deepEqual(r, { a: 6600, b: 2200, c: 3000, cardOk: true, back: 6600 });
+});
+
+await test('الخضار والفاكهة ما يزيدوش عن الأيام الباقية (من غير النهاردة)، والأسبوع يختفي لو فاضل أقل', async page => {
+  const r = await ev(page, () => {
+    S.items.push({ id: 'v', name: 'طماطم', group: 'خضار', base: 'KG', monthly: 30, price: 10, fresh: true });
+    S.settings.coverMode = 'period'; S.settings.freshDays = 30; save();
+    const a = [coverDays(), freshDays()];
+    ACT.tab({ tab: 'stock' }); ACT.sub({ k: 'stock', v: 'shop' });
+    const chips = [...document.querySelectorAll('[data-act="freshDays"]')].map(b => b.textContent.trim());
+    return { a, chips };
+  });
+  assert.deepEqual(r, { a: [22, 22], chips: ['3 يوم', '5 يوم', 'أسبوع', '10 يوم', 'لآخر الشهر'] });
+  await page.clock.setFixedTime(new Date('2026-10-26T10:00:00'));
+  const r2 = await ev(page, () => { EPOCH++; render(); return { a: [coverDays(), freshDays()], chips: [...document.querySelectorAll('[data-act="freshDays"]')].map(b => b.textContent.trim()) }; });
+  assert.deepEqual(r2, { a: [5, 5], chips: ['3 يوم', 'لآخر الشهر'] });
 });
 
 await test('الحسابات المتخزنة مؤقتًا بتتحدّث بعد أي تسجيل', async page => {

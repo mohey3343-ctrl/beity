@@ -154,6 +154,7 @@
   .fc-h{flex:1; font-size:11.5px; min-width:0}
   .fc-in{width:86px; flex:0 0 86px; padding:6px 8px; text-align:center}
   .fc-sum{margin-top:10px}
+  .fc-sp{display:block; color:var(--ink); font-weight:600}
   .fc-in::placeholder{color:var(--soft); opacity:.8; font-weight:400}
   .fc-top{position:sticky; top:0; z-index:2; padding:8px 12px; border-radius:12px; margin-bottom:6px; font-size:14px; background:var(--card); border:1px solid var(--line);}
   .fc-top.bad b{color:var(--bad)} .fc-top.good b{color:var(--good)}
@@ -736,7 +737,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-13 · 15:00';
+const APP_VER = '2026-12-19 · 12:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -846,7 +847,9 @@ const FRESH_G = /خضار|خضرو|فاكه|فواكه|ورقيات/;
 const isFresh = it => it.fresh != null ? !!it.fresh : FRESH_G.test(it.group || '');
 const freshParse = v => { const w = normAr(v).replace(/\s+/g, ''); if(/^(1)?اسبوع$/.test(w)) return 7; if(/^(اسبوعين|2اسبوع)$/.test(w)) return 14; if(/^3اسابيع$/.test(w)) return 21;
   const n = Math.round(num(v)); return n >= 1 && n <= 30 ? n : 0; };
-const freshDays = () => Math.max(1, Math.min(30, +S.settings.freshDays || 7));
+const freshSet = () => Math.max(1, Math.min(30, +S.settings.freshDays || 7));
+/* الخضار والفاكهة ما يزيدوش عن الأيام اللي بنشتري لها (لآخر الشهر 12 يوم ← الخضار 12 بالكتير، من غير الاحتياطي) */
+const freshDays = () => Math.min(freshSet(), coverDays());
 const isLoose = it => baseOf(it) === 'PCS' ? !!it.loose && hasPack(it) : (it.loose != null ? !!it.loose : !hasPack(it) || LOOSE_G.test(it.group || ''));
 /* "نص كيلو" بدل 0.5 KG */
 function looseTxt(it, q){
@@ -1399,7 +1402,7 @@ function coverDays(){
   if(S.settings.coverMode === 'days') return Math.max(1, Math.min(120, +S.settings.coverN || 7));
   if(S.settings.coverMode === 'period'){
     const r = periodRange(periodOf(todayS()));
-    return diffDays(todayS(), r.end) + 1;
+    return Math.max(1, diffDays(todayS(), r.end));   // الأيام الباقية من غير النهاردة (طلب ١٩-١٢)
   }
   return 30;
 }
@@ -1409,7 +1412,7 @@ function shopList(days){
   const cover0 = days != null ? days : coverDays() + (S.settings.bufferDays || 0);
   return S.items.filter(it => !isPaused(it)).map(it => {
     // قايمة الشراء: الطازة (خضار وفاكهة) على قد أسبوع بس عشان ما تبوظش · خطة الشهر (days متبعت) بتحسب الشهر كله
-    const fresh = days == null && isFresh(it), cover = fresh ? Math.min(cover0, freshDays()) : cover0;
+    const fresh = days == null && isFresh(it), cover = fresh ? freshDays() : cover0;
     const rate = dailyRate(it), est = estStock(it), have = est == null ? 0 : est;
     const need = rate.v * cover - have;
     let qty = 0;
@@ -1685,7 +1688,7 @@ function summaryRaw(p){
   o.houseToBuy = 0;
   if(isCur){
     // اللي محتاج تشتريه لحد آخر الشهر المالي بس (حتى لو "أشتري إيه" معمولة على شهر كامل) — الشهر ده بس اللي يخص الخطة
-    o.houseDaysLeft = diffDays(todayS(), r.end) + 1;
+    o.houseDaysLeft = Math.max(0, diffDays(todayS(), r.end));   // من بكرة لآخر الشهر — النهاردة مش في الحسبة
     o.houseToBuy = sum(shopList(o.houseDaysLeft + (S.settings.bufferDays || 0)), x => x.cost);
     o.houseBudget = o.houseSpent + o.houseToBuy;
   }else o.houseBudget = r.start > todayS() ? o.houseMonthly : o.houseSpent;
@@ -2815,7 +2818,7 @@ function shopHtml(){
     ${S.settings.coverMode === 'days' ? `<div class="row" style="margin:-4px 0 10px; gap:6px; flex-wrap:wrap"><span class="muted">اشتري على قد</span>${[7, 10, 15].map(n => `<button type="button" class="chip ${coverDays() === n ? 'on' : ''}" data-act="coverN" data-n="${n}">${n === 7 ? 'أسبوع' : n + ' يوم'}</button>`).join('')}<input id="coverN" inputmode="numeric" value="${coverDays()}" style="width:58px; padding:6px; border:1px solid var(--line); border-radius:10px; background:var(--card-2); color:var(--ink); text-align:center"> <span class="muted">يوم</span></div>` : ''}
     <div class="row muted"><span>بنحسب على <b class="num">${cover}</b> يوم + احتياطي <b class="num">${S.settings.bufferDays || 0}</b> يوم</span>
       <span class="btns"><button class="btn sm" data-act="buffer" data-d="-1">−</button><button class="btn sm" data-act="buffer" data-d="1">+</button></span></div>
-    ${S.items.some(isFresh) ? `<div class="row" style="margin-top:8px; gap:6px; flex-wrap:wrap"><span class="muted">🥬 الخضار والفاكهة على قد</span>${[3, 5, 7, 10].map(n => `<button type="button" class="chip ${freshDays() === n ? 'on' : ''}" data-act="freshDays" data-n="${n}">${n === 7 ? 'أسبوع' : n + ' يوم'}</button>`).join('')}<input id="freshN" inputmode="text" value="${freshDays()}" aria-label="عدد أيام الخضار والفاكهة" style="width:58px; padding:6px; border:1px solid var(--line); border-radius:10px; background:var(--card-2); color:var(--ink); text-align:center"> <span class="muted">يوم</span><span class="muted" style="font-size:11.5px; flex-basis:100%">عشان ما يبوظوش — والباقي على ${cover} يوم. فلوسهم في خطة الشهر لسه محسوبة للشهر كله.</span></div>` : ''}
+    ${S.items.some(isFresh) ? `<div class="row" style="margin-top:8px; gap:6px; flex-wrap:wrap"><span class="muted">🥬 الخضار والفاكهة على قد</span>${[3, 5, 7, 10].filter(n => n < cover).concat(S.settings.coverMode === 'period' ? [cover] : []).map(n => `<button type="button" class="chip ${freshDays() === n ? 'on' : ''}" data-act="freshDays" data-n="${n}">${n === cover && S.settings.coverMode === 'period' ? 'لآخر الشهر' : n === 7 ? 'أسبوع' : n + ' يوم'}</button>`).join('')}<input id="freshN" inputmode="text" value="${freshDays()}" title="بالكتير ${cover} يوم" aria-label="عدد أيام الخضار والفاكهة" style="width:58px; padding:6px; border:1px solid var(--line); border-radius:10px; background:var(--card-2); color:var(--ink); text-align:center"> <span class="muted">يوم</span><span class="muted" style="font-size:11.5px; flex-basis:100%">عشان ما يبوظوش — والباقي على ${cover} يوم. فلوسهم في خطة الشهر لسه محسوبة للشهر كله.</span></div>` : ''}
     <div class="row" style="margin-top:10px"><span class="muted">اعرض الكميات بـ</span>
       <div class="seg" style="margin:0; flex:1; max-width:250px">
         <button type="button" class="${S.settings.shopView !== 'base' ? 'on' : ''}" data-act="shopView" data-v="pack">العبوة (كيس…)</button>
@@ -3653,15 +3656,18 @@ AFTER.cash = () => {
    كل تصنيف صرفت فيه آخر 30 يوم: ✓ يدخل الحسبة بمتوسطه × الأيام الباقية، أو اكتب مبلغ لباقي الشهر بإيدك */
 function fcPickHtml(){
   const n = monthEndNeed(); if(!n) return '';
-  const D = n.daily, H = houseDaily(), left = D.left;
+  const D = n.daily, H = houseDaily(), left = D.left, o = summary(periodOf(todayS()));
+  const spentBy = {}; o.T.filter(t => t.type === 'exp' && !t.dueId && !t.cashDiff).forEach(t => { const k = t.cat || 'other'; spentBy[k] = (spentBy[k] || 0) + t.amount; });
+  const sp = id => spentBy[id] > 0.5 ? `<span class="fc-sp">اتصرف ${fmt(spentBy[id])} الشهر ده</span>` : '';
   const row = (id, icon, name, on, hint, total, custom) => `<div class="fc-row${on ? '' : ' off'}">
     <button type="button" class="chip ${on ? 'on' : ''}" data-act="fcCat" data-id="${id}">${on ? '✓' : '＋'} ${icon} ${esc(name)}</button>
     <span class="muted fc-h">${hint}</span>
     <input class="fc-in num" type="text" inputmode="decimal" data-fcamt="${id}" value="${custom != null ? fmtQ(custom) : ''}" placeholder="${on ? fmt(total) : '0'}"></div>`;
-  const rows = [row('house', '🧺', 'استوك البيت', H.on, H.on ? `قايمة الشراء ${fmt(H.list)}` : 'مش محسوب', H.list, H.custom)]
-    .concat((D.top || []).map(x => row(x.id, x.icon, x.name, x.on, x.avg > 0.5 ? `${fmt(x.avg)}/يوم × ${left}` : 'مكتوب بإيدك', x.avg * left, x.custom)));
+  const rows = [row('house', '🧺', 'استوك البيت', H.on, sp('house') + (H.on ? `قايمة الشراء ${fmt(H.list)}` : 'مش محسوب'), H.list, H.custom)]
+    .concat((D.top || []).map(x => row(x.id, x.icon, x.name, x.on, sp(x.id) + (x.avg > 0.5 ? `${fmt(x.avg)}/يوم × ${left}` : 'مكتوب بإيدك'), x.avg * left, x.custom)));
   return `<div class="card" data-l="fcPick"><h3>🧮 لحد آخر الشهر — اختار هتصرف في إيه</h3>
-    <div class="muted" style="line-height:1.7; margin-bottom:8px">دوس على البند يدخل أو يخرج من الحسبة. وفي الخانة اكتب هتصرف فيه كام لحد ${dayLabel(n.end)} (<span class="num">${left}</span> يوم) — لو سبتها فاضية بياخد متوسطك.</div>
+    <div class="muted" style="line-height:1.7; margin-bottom:8px">دوس على البند يدخل أو يخرج من الحسبة. وفي الخانة اكتب هتصرف فيه كام <b>من بكرة</b> لحد ${dayLabel(n.end)} (<span class="num">${left}</span> يوم) — لو سبتها فاضية بياخد متوسطك.
+      <br>"اتصرف" = اللي صرفته الشهر ده خلاص، وده اتخصم من رصيدك فعلًا — فالخانة للي <b>لسه</b> هتصرفه بس (صفر لو خلّصت البند ده).</div>
     <div class="fc-top ${n.short > 0.5 ? 'bad' : 'good'}">${n.short > 0.5 ? `⚠️ محتاج <b class="num">${fmt(n.short)}</b> ج كمان` : `✅ مكفي — هيفضل معاك <b class="num">${fmt(n.endBal)}</b>`}</div>
     ${rows.join('')}
     <div class="fc-sum">
@@ -5632,7 +5638,7 @@ document.addEventListener('input', e => {
     if(f === 'val'){ const v = num(e.target.value); if(b.pct > 0) b.pct = v; else b.amount = v; }
     return; }
   // أيام الخضار والفاكهة: رقم، أو "أسبوع/اسبوعين"
-  if(e.target.id === 'freshN'){ const n = freshParse(e.target.value); if(n){ clearTimeout(e.target._t); e.target._t = setTimeout(() => { S.settings.freshDays = n; save(); }, 700); } return; }
+  if(e.target.id === 'freshN'){ const n = freshParse(e.target.value), mx = coverDays(); if(n){ clearTimeout(e.target._t); e.target._t = setTimeout(() => { if(n > mx) toast(`الخضار على قد ${mx} يوم بالكتير — ده اللي فاضل`); S.settings.freshDays = Math.min(n, mx); save(); }, 700); } return; }
   if(e.target.id === 'coverN'){ const n = Math.round(num(e.target.value)); if(n >= 1 && n <= 120){ clearTimeout(e.target._t); e.target._t = setTimeout(() => { S.settings.coverN = n; save(); }, 700); } return; }
   if(e.target.name && /^p_\d+$/.test(e.target.name) && e.target.closest('.imp-row')) importTotal();
   // مبلغ كتبته بإيدك ما بيتغيرش لوحده، والمقترح بيتحسب من الكمية
