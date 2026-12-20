@@ -1992,6 +1992,18 @@ await test('الخضار والفاكهة ما يزيدوش عن الأيام ا
   assert.deepEqual(r2, { a: [5, 5], chips: ['3 يوم', 'لآخر الشهر'] });
 });
 
+await test('سلفة جديدة: الفلوس بتزيد الرصيد ومش بتتحسب دخل، والدين بيتسجل عليك', async page => {
+  await ev(page, () => { S.cashCounts.push({ id: 'c', ts: 1, date: '2026-10-08', amount: 1000 }); save(); debtForm(); });
+  await fill(page, 'name', 'أحمد'); await fill(page, 'total', '3000'); await fill(page, 'monthly', '1000');
+  await page.check('[name="borrowNow"]'); await submit(page);
+  const r = await ev(page, () => {
+    const d = S.debts[0], o = summary(periodOf(todayS()));
+    ACT.tab({ tab: 'log' });
+    return { bal: cashBalance().value, rem: debtRemaining(d), inc: o.incReceived, log: /استلفت من: أحمد/.test($('#view').innerText) };
+  });
+  assert.deepEqual(r, { bal: 4000, rem: 3000, inc: 0, log: true });
+});
+
 await test('الحسابات المتخزنة مؤقتًا بتتحدّث بعد أي تسجيل', async page => {
   const a = await ev(page, () => summary(VIEW).varSpent);
   await page.click('.fab'); await fill(page, 'amount', '70'); await submit(page);

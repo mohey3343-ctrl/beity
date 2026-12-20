@@ -737,7 +737,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-19 · 12:00';
+const APP_VER = '2026-12-20 · 12:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -1609,7 +1609,7 @@ function summaryRaw(p){
   const o = {p, r, T};
   // الدخل: اللي اتسجل فعلًا، وإلا المتوقع من مصادر الدخل الثابتة
   o.incReceived = 0; o.incExpected = 0; o.incLines = [];
-  const pk = pKey(p), incT = S.tx.filter(t => t.type === 'inc' && incFor(t) === pk);
+  const pk = pKey(p), incT = S.tx.filter(t => t.type === 'inc' && !t.borrow && incFor(t) === pk);   // السلفة مش دخل
   S.incomes.forEach(inc => {
     const got = incGot(inc, p), closed = incClosed(inc, p);
     // نزل جزء ولسه الباقي جاي: المتوقع يفضل المبلغ كله
@@ -2237,6 +2237,7 @@ function alertsHtml(o){
 /* ===================== اليومية ===================== */
 function txInfo(t){
   if(t.type === 'xfer'){ const a = byId(S.wallets, t.from), b = byId(S.wallets, t.to); return {ic:'⇄', title:`تحويل: ${a ? a.name : '—'} ← ${b ? b.name : '—'}`}; }
+  if(t.type === 'inc' && t.borrow){ const db = byId(S.debts, t.debtId); return {ic:'💳', title:'استلفت من: ' + (db ? db.name : (t.note || '—'))}; }
   if(t.type === 'inc' && t.recvId){ const rv = byId(S.recvs || [], t.recvId); return {ic:'🤝', title:'رجعلي من: ' + (rv ? rv.name : (t.note || '—'))}; }
   if(t.cashDiff) return {ic:'⚖️', title:CD_NOTE[t.cashDiff]};
   if(t.type === 'inc'){ const i = byId(S.incomes, t.incomeId); return {ic:'💰', title:i ? i.name : 'دخل إضافي'}; }
@@ -4492,6 +4493,9 @@ function debtForm(id){
   body += `<div class="fld2">${Fd.num('total', d ? 'المبلغ الكلي للدين' : 'الباقي عليك حاليًا', d ? d.total : '')}${Fd.num('monthly', 'القسط الشهري', d ? d.monthly : '', '', 'سيبه فاضي لو بتسدد في تواريخ معينة')}</div>`;
   body += Fd.day('dueDay', 'القسط بيتدفع يوم', d ? d.dueDay : 1);
   body += Fd.text('note', 'ملاحظة', d ? d.note : '');
+  // سلفة جديدة: الفلوس دخلت معاك فعلًا → تزيد رصيدك (من غير ما تتحسب دخل)
+  if(!d || !S.tx.some(t => t.borrow && t.debtId === d.id))
+    body += `<label class="switch" style="margin:-2px 0 10px"><input type="checkbox" name="borrowNow"> <span>لسه مستلفها النهاردة — الفلوس معايا (زوّد المبلغ على رصيدي)</span></label>`;
   if(d){
     const pays = S.tx.filter(t => t.type === 'debt' && t.debtId === d.id).sort((a, b) => a.date < b.date ? 1 : -1);
     body += `<div class="note">اتسدد <b class="num">${fmt(debtPaidTotal(d))}</b> · باقي <b class="num">${fmt(debtRemaining(d))}</b>${pays.length ? '<br>' + pays.slice(0, 6).map(t => `${dayLabel(t.date)}: ${fmt(t.amount)}`).join(' · ') : ''}</div>`;
@@ -4506,7 +4510,8 @@ function debtForm(id){
     const o = d || {id:uid(), createdAt:todayS()};
     Object.assign(o, {name:v.name.trim(), total:num(v.total), monthly:num(v.monthly), dueDay:+v.dueDay || 1, note:v.note.trim()});
     if(!d) S.debts.push(o);
-    save(); toast('اتحفظ');
+    if(v.borrowNow) S.tx.push({id:uid(), ts:Date.now(), type:'inc', borrow:true, debtId:o.id, amount:d ? debtRemaining(o) : o.total, note:'سلفة من ' + o.name, date:todayS()});
+    save(); toast(v.borrowNow ? 'اتحفظ — والفلوس اتزوّدت على رصيدك' : 'اتحفظ');
     // دين جديد من غير قسط شهري = بيتسد في ميعاد معيّن
     if(!d && !(o.monthly > 0)) setTimeout(() => dueForm(null, {debtId:o.id, amount:o.total}), 50);
   });
