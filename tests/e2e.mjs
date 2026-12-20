@@ -498,7 +498,7 @@ await test('خطة الشهر البسيطة: المرتب − الصدقة 2.5%
     S.cats.push({ id: 'cafe', name: 'كافيه', icon: '☕' }, { id: 'work', name: 'مصروفات العمل', icon: '💼' }, { id: 'sad', name: 'صدقات', icon: '🤲' });
     S.incomes.push({ id: 'i', name: 'مرتب', amount: 20000, day: 1 });
     S.bills.push({ id: 'b', name: 'الكهربا', amount: 500, day: 5 });
-    S.debts.push({ id: 'd', name: 'دودو', total: 10000, monthly: 1000 }, { id: 'd2', name: 'قديم', total: 3000 });
+    S.debts.push({ id: 'd', name: 'سارة', total: 10000, monthly: 1000 }, { id: 'd2', name: 'قديم', total: 3000 });
     // سبتمبر (للمتوسط): كافيه 600، خروجات 300
     S.tx.push({ id: 's1', ts: D('2026-09-05T10:00:00'), type: 'exp', cat: 'cafe', amount: 600, date: '2026-09-05' }, { id: 's2', ts: D('2026-09-06T10:00:00'), type: 'exp', cat: 'fun', amount: 300, date: '2026-09-06' });
     // أكتوبر: الدين الشهري اتدفع + 500 زيادة، ودين قديم 1000 مرة واحدة، صدقة 100، استوك 1500
@@ -548,7 +548,7 @@ await test('سجل الصنف جدول: الكمية بوحدتها + حجم ا�
 await test('متوسط المصروف الشهري: كل شهر لوحده من غير الأقساط ومواعيد السداد والمناسبات، والمتوسط على الشهور اللي خلصت', async page => {
   const r = await ev(page, () => {
     const D = s => Date.parse(s);
-    S.bills.push({ id: 'b', name: 'كهربا', amount: 500, day: 5 }); S.debts.push({ id: 'd', name: 'دودو', total: 10000, monthly: 2500 });
+    S.bills.push({ id: 'b', name: 'كهربا', amount: 500, day: 5 }); S.debts.push({ id: 'd', name: 'سارة', total: 10000, monthly: 2500 });
     S.dues = S.dues || []; S.dues.push({ id: 'u', name: 'عمو صبحي', amount: 10000, date: '2026-09-15', repeat: 0, paidOn: '2026-09-15' });
     S.tx.push(
       { id: 'a1', ts: D('2026-08-05T10:00:00'), type: 'bill', billId: 'b', amount: 500, date: '2026-08-05' }, { id: 'a2', ts: D('2026-08-06T10:00:00'), type: 'exp', cat: 'house', amount: 3000, date: '2026-08-06' },
@@ -680,7 +680,7 @@ await test('جرد الخزنة ما بيطلّعش عجز وهمي لما ال�
   let asked = 0; page.removeAllListeners('dialog'); page.on('dialog', d => { asked++; d.accept(); });
   await ev(page, () => {
     const D = s => Date.parse(s);
-    S.dues = S.dues || []; S.dues.push({ id: 'u', name: 'دودو', amount: 1000, date: '2026-12-01', repeat: 0 });
+    S.dues = S.dues || []; S.dues.push({ id: 'u', name: 'سارة', amount: 1000, date: '2026-12-01', repeat: 0 });
     S.cashCounts.push({ id: 'k1', ts: D('2026-10-01T10:00:00'), date: '2026-10-01', amount: 1000, total: 1000 });
     // شال 500 للميعاد بتاريخ قبل الجرد (الفلوس لسه في الخزنة) — ومصروف 100 بعد الجرد
     S.tx.push({ id: 'r', ts: D('2026-10-05T10:00:00'), type: 'reserve', dueId: 'u', dueDate: '2026-12-01', amount: 500, date: '2026-09-30', note: '' },
@@ -1123,10 +1123,10 @@ await test('خطة الشهر: سطور الخطة بتتجمع بالظبط ل�
 
 await test('مناسبة: تصرف عليها على كذا مرة ("لسه هكمل")، وبعدين "خلصت" والباقي يرجع للرصيد', async page => {
   await ev(page, () => { S.cashCounts.push({ id: 'c', ts: 1, date: '2026-10-08', amount: 10000 });
-    S.dues.push({ id: 'b', name: 'عيد ميلاد دودو', kind: 'event', cat: 'gifts', amount: 2000, baseAmount: 2000, date: '2026-10-31', repeat: 12, dom: 31 });
+    S.dues.push({ id: 'b', name: 'عيد ميلاد سارة', kind: 'event', cat: 'gifts', amount: 2000, baseAmount: 2000, date: '2026-10-31', repeat: 12, dom: 31 });
     S.tx.push({ id: 'r', ts: 2, type: 'reserve', dueId: 'b', dueDate: '2026-10-31', amount: 2000, date: '2026-10-09' }); save(); payDue('b'); });
   await fill(page, 'amount', 800); await page.selectOption('#sheetBody [name="cat"]', 'food'); await fill(page, 'note', 'تورتة'); await submit(page);   // الافتراضي: لسه هكمل
-  assert.deepEqual(await ev(page, () => [S.tx.at(-2).cat, S.tx.at(-2).note]), ['food', 'عيد ميلاد دودو — تورتة']);
+  assert.deepEqual(await ev(page, () => [S.tx.at(-2).cat, S.tx.at(-2).note]), ['food', 'عيد ميلاد سارة — تورتة']);
   const s1 = await ev(page, () => { const d = byId(S.dues, 'b'); return [d.amount, d.date, totalReserved(), cashBalance().value]; });
   assert.deepEqual(s1, [1200, '2026-10-31', 1200, 8000]);
   await ev(page, () => payDue('b'));
@@ -1140,9 +1140,9 @@ await test('مناسبة: تصرف عليها على كذا مرة ("لسه هك
 await test('مناسبة: تعديلها بعد ما صرفت عليها ما يرجّعش الميزانية كاملة، والمحجوز الزيادة يرجع، وتربط مصروف قديم بيها', async page => {
   const st = () => ev(page, () => { const d = byId(S.dues, 'b'); return [d.amount, Math.round(dueReserved(d)), Math.round(cashBalance().value)]; });
   await ev(page, () => { S.cashCounts.push({ id: 'c', ts: 1, date: '2026-10-08', amount: 10000 });
-    S.dues.push({ id: 'b', name: 'عيد ميلاد دودو', kind: 'event', cat: 'gifts', amount: 2000, baseAmount: 2000, date: '2026-10-31', repeat: 12, dom: 31 });
+    S.dues.push({ id: 'b', name: 'عيد ميلاد سارة', kind: 'event', cat: 'gifts', amount: 2000, baseAmount: 2000, date: '2026-10-31', repeat: 12, dom: 31 });
     S.tx.push({ id: 'r', ts: 2, type: 'reserve', dueId: 'b', dueDate: '2026-10-31', amount: 1000, date: '2026-10-08' },
-      { id: 'x', ts: 3, type: 'exp', cat: 'gifts', amount: 250, note: 'طقم لدودو', date: '2026-10-08' }); save(); payDue('b'); });
+      { id: 'x', ts: 3, type: 'exp', cat: 'gifts', amount: 250, note: 'طقم لسارة', date: '2026-10-08' }); save(); payDue('b'); });
   await fill(page, 'amount', 450); await submit(page);
   assert.deepEqual(await st(), [1550, 550, 8750]);
   // فتحت المناسبة وحفظتها (غيرت التصنيف مثلًا): الفاضل يفضل 1550 مش يرجع 2000
@@ -1582,7 +1582,7 @@ await test('الفاصلة العشرية: ١,١ = 1.1 و0,250 = 0.25، و1,500 
 
 await test('الشهر الجديد بعد ما قبضت جزء من مرتبه بدري: مايتحسبش مرتين (مفيش "فلوس خرجت ومش متسجلة" وهمية)', async page => {
   const r = await ev(page, () => {
-    S.incomes.push({ id: 'd', name: 'الدكتور', amount: 9600, day: 10 });
+    S.incomes.push({ id: 'd', name: 'شغل جانبي', amount: 9000, day: 10 });
     // جرد سبتمبر، و5000 من مرتب أكتوبر نزلوا 25 سبتمبر واتصرفوا ("هصرف منه")
     S.cashCounts.push({ id: 'c', ts: 1, date: '2026-09-20', amount: 3000 });
     S.tx.push({ id: 'e', ts: 2, type: 'inc', incomeId: 'd', amount: 5000, date: '2026-09-25', forP: '2026-10', useNow: true },
@@ -1590,8 +1590,8 @@ await test('الشهر الجديد بعد ما قبضت جزء من مرتبه 
     save(); EPOCH++; const o = summary(VIEW);
     return [Math.round(o.opening), Math.round(o.unrecorded), o.incReceived, Math.round(o.incPending), Math.round(o.free)];
   });
-  // رصيد أول أكتوبر في الخزنة 2000، بس الـ5000 دول من دخل أكتوبر → رصيد أول الشهر = −3000، والدخل فاضل منه 4600
-  assert.deepEqual(r.slice(0, 4), [-3000, 0, 5000, 4600]);
+  // رصيد أول أكتوبر في الخزنة 2000، بس الـ5000 دول من دخل أكتوبر → رصيد أول الشهر = −3000، والدخل فاضل منه 4000
+  assert.deepEqual(r.slice(0, 4), [-3000, 0, 5000, 4000]);
 });
 
 await test('تقرير الشهر: دوسة على سطر في "الفلوس راحت فين" بتفتح تفاصيله (مجمّعة بالاسم + الحركات)', async page => {
