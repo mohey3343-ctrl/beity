@@ -737,7 +737,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-20 · 12:00';
+const APP_VER = '2026-12-24 · 14:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -3478,7 +3478,9 @@ function reportText(){
    والمناسبات والهدايا (مش بتتكرر كل يوم — المناسبة الجاية تتكتب كموعد)، وفرق الخزنة.
    وانت بتختار (طلب ١٣-١٢): أي تصنيف تشيله أو ترجّعه (fcCats)، وتكتب مبلغ لباقي الشهر لأي بند (fcAmt — للشهر ده بس) */
 const fcKey = () => { const p = periodOf(todayS()); return p.y + '-' + pad(p.m + 1); };
-const fcOn = id => { const v = (S.settings.fcCats || {})[id]; return v != null ? !!v : !spCats().events.includes(id); };
+/* اختياراتك (شيل/رجّع بند) للشهر ده بس زي المبالغ — الشهور اللي بعده بمتوسطك العادي */
+const fcCatsNow = () => { const a = S.settings.fcCats; if(!a) return {}; if(a.p) return a.p === fcKey() ? (a.v || {}) : {}; return fcKey() === '2026-12' ? a : {}; };
+const fcOn = id => { const v = fcCatsNow()[id]; return v != null ? !!v : !spCats().events.includes(id); };
 const fcAmts = () => { const a = S.settings.fcAmt; return a && a.p === fcKey() ? (a.v || {}) : {}; };
 function avgDailySpend(){
   const td = todayS(), from = addDays(td, -30), ev = new Set(spCats().events), A = fcAmts();
@@ -3495,7 +3497,8 @@ function avgDailySpend(){
     return {id, name:c.name, icon:c.icon, on, avg, custom, total:on ? (custom != null ? custom : avg * left) : 0};
   });
   const on = top.filter(x => x.on);
-  return {v:sum(on, x => x.avg), cur:sum(on, x => x.total) / left, left, src:'actual', days, top,
+  // v = متوسطك العادي للشهور الجاية (من غير اختيارات الشهر ده) · cur = لباقي الشهر ده حسب اختياراتك
+  return {v:sum(top.filter(x => !ev.has(x.id)), x => x.avg), cur:sum(on, x => x.total) / left, left, src:'actual', days, top,
     house:sum(all.filter(t => t.date > from && t.date <= td && !t.cashDiff && t.cat === 'house'), t => t.amount),
     events:sum(top.filter(x => !x.on && ev.has(x.id)), x => x.avg * days),
     cash:sum(all.filter(t => t.date > from && t.date <= td && t.cashDiff), t => t.amount)};
@@ -3680,7 +3683,7 @@ function fcPickHtml(){
       <div class="kv" style="font-weight:700"><span>${n.short > 0.5 ? '⚠️ محتاج كمان' : '✅ هيفضل معاك'}</span><b class="num ${n.short > 0.5 ? 'neg' : 'pos'}">${fmt(n.short > 0.5 ? n.short : n.endBal)}</b></div>
     </div>
     <div class="muted" style="margin-top:6px">🎁 مناسبة جاية؟ اكتب مبلغها في خانة المناسبات هنا، أو ضيفها في المواعيد بتاريخها. والأرقام اللي بتكتبها بتتمسح لوحدها أول الشهر الجاي.</div>
-    ${Object.keys(fcAmts()).length || Object.keys(S.settings.fcCats || {}).length ? `<button class="btn sm" data-act="fcReset" style="margin-top:8px">↺ رجّع الاختيارات زي الأول</button>` : ''}</div>`;
+    ${Object.keys(fcAmts()).length || Object.keys(fcCatsNow()).length ? `<button class="btn sm" data-act="fcReset" style="margin-top:8px">↺ رجّع الاختيارات زي الأول</button>` : ''}</div>`;
 }
 PAGES.cash = function(){
   const N = S.settings.fcDays === 30 ? 30 : 60, withRecv = !!S.settings.fcRecv;
@@ -5228,7 +5231,7 @@ const ACT = {
     if(amt >= 100) setTimeout(() => allocateExtra(amt, todayS()), 60);
   },
   fcDays:(d) => { S.settings.fcDays = +d.v; save(); },
-  fcCat:(d) => { const m = Object.assign({}, S.settings.fcCats || {}); m[d.id] = !fcOn(d.id); S.settings.fcCats = m; save(); },
+  fcCat:(d) => { const m = Object.assign({}, fcCatsNow()); m[d.id] = !fcOn(d.id); S.settings.fcCats = {p:fcKey(), v:m}; save(); },
   fcReset:() => { delete S.settings.fcCats; delete S.settings.fcAmt; save(); },
   emergencyGoal:(d) => { TAB = 'goals'; render(); const dl = addMonths(periodOf(todayS()), 12); goalForm(null, {name:'صندوق الطوارئ', icon:'🛟', target:+d.t, deadline:dl.y + '-' + pad(dl.m + 1), kind:'emergency'}); },
   donutMode:(d) => { S.settings.donutMode = d.v; save(); },
@@ -5634,7 +5637,7 @@ document.addEventListener('change', e => {
   if(el.hasAttribute('data-junit')){ jardUnitChanged(el, el.dataset.prev || (el.value === 'pack' ? 'base' : 'pack')); if(el.closest('#jardForm')) jardDraftSave(); return; }
   if(el.dataset.act === 'cycleDay'){ setCycleDay(+el.value); save(); toast('اتغيّر بداية الشهر'); }
   if(el.dataset.act === 'fcRecv'){ S.settings.fcRecv = el.checked; save(); return; }
-  if(el.dataset.fcamt){ const v = el.value.trim(), A = Object.assign({}, fcAmts()); if(v === '') delete A[el.dataset.fcamt]; else { A[el.dataset.fcamt] = Math.max(0, num(v)); if(!fcOn(el.dataset.fcamt)) S.settings.fcCats = Object.assign({}, S.settings.fcCats || {}, {[el.dataset.fcamt]:true}); } S.settings.fcAmt = {p:fcKey(), v:A}; save(); return; }
+  if(el.dataset.fcamt){ const v = el.value.trim(), A = Object.assign({}, fcAmts()); if(v === '') delete A[el.dataset.fcamt]; else { A[el.dataset.fcamt] = Math.max(0, num(v)); if(!fcOn(el.dataset.fcamt)) S.settings.fcCats = {p:fcKey(), v:Object.assign({}, fcCatsNow(), {[el.dataset.fcamt]:true})}; } S.settings.fcAmt = {p:fcKey(), v:A}; save(); return; }
   if(el.dataset.act === 'rollDebts'){ const g = byId(S.goals, el.dataset.id); if(g){ g.rollDebts = el.checked; save(); } }
 });
 document.addEventListener('input', e => {
