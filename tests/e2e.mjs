@@ -2004,6 +2004,23 @@ await test('سلفة جديدة: الفلوس بتزيد الرصيد ومش ب�
   assert.deepEqual(r, { bal: 4000, rem: 3000, inc: 0, log: true });
 });
 
+await test('عداد الكهرباء: المعدل من القراءات والشحنات، يكفي لحد إمتى، وتشحن بكام لآخر الشهر', async page => {
+  const r = await ev(page, () => {
+    S.bills.push({ id: 'el', name: 'كهرباء', amount: 150, dueDay: 1 });
+    const now = Date.now(), D = 864e5;
+    S.meter = [{ id: 'a', ts: now - 10 * D, date: addDays(todayS(), -10), bal: 100 }, { id: 'b', ts: now - 2 * D, date: addDays(todayS(), -2), bal: 60 }];
+    S.tx.push({ id: 't', ts: now - 6 * D, type: 'bill', billId: 'el', amount: 200, date: addDays(todayS(), -6) });   // شحن 200 في النص
+    save(); ACT.tab({ tab: 'home' });
+    const m = meterInfo();   // استهلاك (100 + 200 − 60) ÷ 8 = 30 في اليوم · دلوقتي 60 − 30×2 = 0
+    return { rate: Math.round(m.rate.v), est: Math.round(m.est), need: m.needR, card: /اشحن بحوالي/.test($('[data-l="meter"]').innerText),
+      ev: forecast(5).pts.some(x => x.ev.some(e => /شحن/.test(e.n))) };
+  });
+  // من النهاردة 10 الصبح لآخر يوم 31 أكتوبر = 22.58 يوم × 30 = 677 → 680
+  assert.deepEqual(r, { rate: 30, est: 0, need: 680, card: true, ev: true });
+  await ev(page, () => ACT.meterTop()); await fill(page, 'amount', '700'); await submit(page); await page.waitForTimeout(300);
+  assert.equal(await ev(page, () => !!$('#sheetBody [name="bal"]')), true);   // بعد الشحن بيسأل عن الرصيد
+});
+
 await test('الحسابات المتخزنة مؤقتًا بتتحدّث بعد أي تسجيل', async page => {
   const a = await ev(page, () => summary(VIEW).varSpent);
   await page.click('.fab'); await fill(page, 'amount', '70'); await submit(page);

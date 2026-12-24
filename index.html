@@ -737,7 +737,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-24 · 14:00';
+const APP_VER = '2026-12-24 · 18:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -893,7 +893,7 @@ function fresh(){
   return {
     v:1, updatedAt:0,
     settings:{cycleDay:1, coverMode:'month', bufferDays:3, debtExtra:0, syncUrl:'', syncSecret:''},
-    incomes:[], bills:[], debts:[], goals:[], items:[], counts:[], tx:[], cashCounts:[], dues:[], recvs:[], shopExtra:[], wallets:[{id:'w_main', name:'كاش', icon:'💵'}],
+    incomes:[], bills:[], debts:[], goals:[], items:[], counts:[], tx:[], cashCounts:[], dues:[], recvs:[], shopExtra:[], meter:[], wallets:[{id:'w_main', name:'كاش', icon:'💵'}],
     cats: DEFAULT_CATS.map(c => Object.assign({}, c)),
   };
 }
@@ -1976,6 +1976,7 @@ PAGES.home = function(){
   }
   h += alertsHtml(o);
   if(o.isCurrent) h += quickCheckHtml();
+  if(o.isCurrent) h += meterHtml();
 
   h += simplePlanHtml(o);
   h += `<details class="plan-full" ${planFullOpen() ? 'open' : ''} data-act-toggle="planFull"><summary class="btn sm" style="margin:-4px 0 12px">🧮 الحسبة الكاملة بالخزنة والمحجوز</summary>`;
@@ -3472,6 +3473,76 @@ function reportText(){
   return t;
 }
 
+/* ===================== عداد الكهرباء (كارت) — طلب ٢٤-١٢-٢٠٢٦ =====================
+   بتكتب رصيد العداد كل كام يوم، والشحنات = دفعات فاتورة الكهربا.
+   المعدل = (أول قراءة + الشحنات اللي بعدها − آخر قراءة) ÷ الأيام بينهم (آخر ~75 يوم)،
+   والرصيد دلوقتي = آخر قراءة + الشحنات بعدها − المعدل × الوقت من ساعتها. */
+const meterBill = () => S.settings.meterOn === false ? null : (byId(S.bills, S.settings.meterBill) || S.bills.find(b => !b.off && /كهرب/.test(b.name)) || null);
+const meterReads = () => (S.meter || []).slice().sort((a, b) => evKey(a) < evKey(b) ? -1 : 1);
+const meterTops = (fromK, toK) => { const b = meterBill(); return b ? S.tx.filter(t => t.type === 'bill' && t.billId === b.id && evKey(t) > fromK && (!toK || evKey(t) <= toK)) : []; };
+function meterRate(){
+  const R = meterReads(), td = todayS(), W = R.filter(r => diffDays(r.date, td) <= 75), b = meterBill();
+  if(W.length >= 2){
+    const z = W[W.length - 1];
+    for(const a of W){                                   // أقدم قراءة فيها يومين على الأقل قبل آخر قراءة
+      const days = evGap(a, z); if(days < 2) break;
+      const used = a.bal + sum(meterTops(evKey(a), evKey(z)), t => t.amount) - z.bal;
+      if(used > 0) return {v:used / days, src:'reads', days, from:a.date};
+    }
+  }
+  if(b){
+    const T = S.tx.filter(t => t.type === 'bill' && t.billId === b.id && diffDays(t.date, td) <= 95);
+    if(T.length >= 2){ const first = T.map(t => t.date).sort()[0]; return {v:sum(T, t => t.amount) / Math.max(30, diffDays(first, td)), src:'tops'}; }
+    if(b.amount > 0) return {v:b.amount / 30, src:'bill'};
+  }
+  return {v:0, src:'none'};
+}
+function meterInfo(){
+  const b = meterBill(); if(!b) return null;
+  const R = meterReads(), last = R[R.length - 1] || null, rate = meterRate(), td = todayS(), end = periodRange(periodOf(td)).end;
+  const toEnd = Math.max(0, (pd(end).getTime() + 864e5 - Date.now()) / 864e5);   // من دلوقتي لآخر يوم في الشهر
+  if(!last) return {b, rate, last:null, toEnd, end};
+  const tops = meterTops(evKey(last)), since = evGap(last, nowEv());
+  const est = Math.max(0, last.bal + sum(tops, t => t.amount) - rate.v * since);
+  const daysLeft = rate.v > 0 ? est / rate.v : null;
+  const need = Math.max(0, rate.v * toEnd - est);
+  return {b, rate, last, tops, since, est, daysLeft, emptyOn:daysLeft != null ? addDays(td, Math.floor(daysLeft)) : null,
+    toEnd, end, need, needR:need > 0.5 ? Math.ceil(need / 10) * 10 : 0, after:est - rate.v * toEnd, stale:diffDays(last.date, td) >= 5};
+}
+function meterHtml(){
+  const m = meterInfo(); if(!m) return '';
+  const btns = `<div class="btns" style="margin-top:10px"><button class="btn sm dark" data-act="meterForm">📝 اكتب الرصيد</button><button class="btn sm" data-act="meterTop">⚡ شحنت</button></div>`;
+  if(!m.last) return `<div class="card" data-l="meter"><h3>⚡ عداد الكهرباء</h3>
+    <div class="muted" style="line-height:1.7">اكتب رصيد العداد دلوقتي، وكل كام يوم اكتبه تاني — وأنا أحسبلك بتصرف كام في اليوم، والرصيد يكفي لحد إمتى، وتشحن بكام لآخر الشهر.${m.rate.src !== 'none' ? ` (لحد ما تكتب، بفترض حوالي <span class="num">${fmt(m.rate.v)}</span> ج في اليوم ${m.rate.src === 'tops' ? 'من شحناتك' : 'من فاتورة الكهربا'})` : ''}</div>${btns}
+    <div class="muted" style="font-size:11.5px; margin-top:6px">مش عداد كارت؟ <a href="#" data-act="meterOff">إخفاء</a></div></div>`;
+  const low = m.daysLeft != null && m.daysLeft < 3, src = m.rate.src === 'reads' ? `من قراءاتك من ${dayLabel(m.rate.from)}` : m.rate.src === 'tops' ? 'من شحناتك (اكتب الرصيد تاني عشان يبقى أدق)' : m.rate.src === 'bill' ? 'من فاتورة الكهربا (اكتب الرصيد تاني بعد كام يوم)' : '';
+  return `<div class="card" data-l="meter"><h3>⚡ عداد الكهرباء</h3>
+    <div class="row" style="align-items:flex-end"><div><div class="muted">فيه حوالي</div><div class="num ${low ? 'neg' : ''}" style="font-size:26px; font-weight:700">${fmt(m.est)} <span style="font-size:14px">ج</span></div></div>
+      <div class="muted" style="text-align:left; font-size:12px; line-height:1.6">${m.rate.v > 0 ? `بتصرف حوالي <b class="num">${fmtQ(Math.round(m.rate.v * 10) / 10)}</b> ج في اليوم<br><span style="font-size:11px">${src}</span>` : 'لسه مش عارف معدلك'}</div></div>
+    ${m.daysLeft != null ? `<div class="kv" style="margin-top:8px"><span>${low ? '⚠️' : '🔋'} يكفي لحد</span><b>${dayLabel(m.emptyOn)} <span class="muted num">(${durTxt(m.daysLeft)})</span></b></div>` : ''}
+    ${m.rate.v > 0 ? (m.needR > 0
+      ? `<div class="alert ${low ? 'bad' : 'warn'}" style="margin:8px 0 0"><span class="ic">⚡</span><span class="tx">لحد آخر الشهر (${dayLabel(m.end)}) <b>اشحن بحوالي <span class="num">${fmt(m.needR)}</span> ج</b></span></div>`
+      : `<div class="alert ${m.after < m.rate.v * 3 ? 'warn' : 'good'}" style="margin:8px 0 0"><span class="ic">✅</span><span class="tx">يكفي لآخر الشهر — وهيفضل فيه حوالي <b class="num">${fmt(m.after)}</b> ج${m.after < m.rate.v * 3 ? ' بس، فاشحن أول الشهر' : ''}</span></div>`) : ''}
+    <div class="muted" style="font-size:11.5px; margin-top:6px; line-height:1.6">آخر قراءة <span class="num">${fmt(m.last.bal)}</span> ج ${dayLabel(m.last.date)}${m.tops.length ? ` + شحنت بعدها <span class="num">${fmt(sum(m.tops, t => t.amount))}</span>` : ''}${m.rate.v > 0 && m.since > 0.04 ? ` − استهلاك ${durTxt(m.since)} تقريبًا <span class="num">${fmt(m.rate.v * m.since)}</span>` : ''}</div>
+    ${m.stale ? `<div class="note" style="margin-top:8px">⏰ بقالك <b class="num">${diffDays(m.last.date, todayS())}</b> يوم ما كتبتش رصيد العداد — بص عليه واكتبه عشان الحسبة تتظبط.</div>` : ''}
+    ${m.rate.src === 'reads' && Math.abs(m.rate.v * 30 - (m.b.amount || 0)) > Math.max(30, (m.b.amount || 0) * 0.15) ? `<div class="muted" style="font-size:11.5px; margin-top:6px">فاتورة الكهربا في الخطة <span class="num">${fmt(m.b.amount)}</span> في الشهر، ومعدلك الحقيقي حوالي <span class="num">${fmt(m.rate.v * 30)}</span>. <a href="#" data-act="meterBillFix">حدّثها</a></div>` : ''}
+    ${btns}</div>`;
+}
+function meterForm(after){
+  const R = meterReads().reverse().slice(0, 6), m = meterInfo();
+  let body = Fd.num('bal', 'رصيد العداد دلوقتي (ج)', '', 'autofocus', after ? 'اكتب الرصيد اللي ظاهر على العداد بعد الشحن — لو مش فاكره سيبه.' : (m && m.last && m.rate.v > 0 ? `المتوقع حوالي <b class="num">${fmt(m.est)}</b>` : ''));
+  body += Fd.date('date', 'التاريخ', todayS());
+  if(R.length) body += `<div class="note"><b>آخر القراءات:</b>${R.map(r => `<div class="kv"><span>${dayLabel(r.date)}</span><span><b class="num">${fmt(r.bal)}</b> <button type="button" class="btn sm" data-act="delMeter" data-id="${r.id}" aria-label="امسح">✕</button></span></div>`).join('')}</div>`;
+  body += Fd.foot('حفظ');
+  openSheet(after ? '⚡ الرصيد بعد الشحن' : '⚡ رصيد العداد', body, v => {
+    if(String(v.bal).trim() === ''){ if(after) return; return need(false, 'اكتب الرصيد'); }
+    const bal = num(v.bal); if(!need(bal >= 0, 'اكتب الرصيد')) return false;
+    const date = v.date || todayS();
+    S.meter = S.meter || [];
+    S.meter.push({id:uid(), ts:date === todayS() ? Date.now() : pd(date).getTime() + 20 * 36e5, date, bal});
+    save(); toast('اتسجّل ✔');
+  });
+}
 /* ===================== توقّع الكاش فلو ===================== */
 /* متوسط صرفك اليومي الحقيقي (آخر 30 يوم) — ولو لسه مفيش تسجيلات، المسموح في اليوم.
    من غير (طلب ١٢-١٢-٢٠٢٦): استوك البيت (بيتحسب لوحده من قايمة الشراء — الشراء بالجملة كان بيكبّر اليوم)،
@@ -3517,7 +3588,7 @@ function houseDaily(){
 function forecast(N, withRecv){
   const td = todayS(), tom = addDays(td, 1), end = addDays(td, N), b = cashBalance();
   const start = (b.known ? b.value : 0) + totalReserved(), daily = avgDailySpend(), H = houseDaily();
-  const evs = [], paidIn = (pred, r) => S.tx.some(t => pred(t) && t.date >= r.start && t.date <= r.end);
+  const evs = [], paidIn = (pred, r) => S.tx.some(t => pred(t) && t.date >= r.start && t.date <= r.end), MI0 = meterInfo(), MI = MI0 && MI0.last ? MI0 : null;
   const at = d => d < tom ? tom : d;
   for(let p = periodOf(td); periodRange(p).start <= end; p = addMonths(p, 1)){
     const r = periodRange(p), isCur = samePeriod(p, periodOf(td));
@@ -3529,6 +3600,11 @@ function forecast(N, withRecv){
       if(d <= end) evs.push({date:d, n:'💰 ' + inc.name, a:Math.max(0, (inc.amount || 0) - incGot(inc, p))});
     });
     S.bills.filter(x => !x.off).forEach(x => {
+      // عداد كارت: الشهر ده = تشحن بكام لآخر الشهر (يوم ما الرصيد يخلص)، والشهور الجاية = معدلك × أيام الشهر
+      if(MI && x.id === MI.b.id && MI.rate.v > 0){
+        if(isCur){ if(MI.need > 0.5){ const d = at(MI.emptyOn && MI.emptyOn > tom ? MI.emptyOn : tom); if(d <= end) evs.push({date:d, n:'⚡ شحن ' + x.name, a:-MI.need}); } return; }
+        const d = at(dueDateIn(r, x.dueDay || 1)); if(d <= end) evs.push({date:d, n:'⚡ شحن ' + x.name, a:-MI.rate.v * r.days}); return;
+      }
       const due = billDueIn(x, p); if(!due) return;
       if(billPaidT(x, p).length) return;
       const d = at(due); if(d <= end) evs.push({date:d, n:'📋 ' + x.name, a:-(x.amount || 0)});
@@ -3720,6 +3796,7 @@ PAGES.settings = function(){
   h += `<div class="card"><h3>📅 بداية الشهر المالي</h3>
     <div class="muted" style="line-height:1.8; margin-bottom:8px">لو المرتب بينزل يوم 25 مثلًا، خلّي الشهر يبدأ يوم 25 عشان الحسابات تمشي مع المرتب.</div>
     <label class="fld"><span>الشهر بيبدأ يوم</span><select data-act="cycleDay">${Array.from({length:28}, (_, i) => `<option value="${i + 1}" ${s.cycleDay === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label></div>`;
+  if(S.bills.some(b => !b.off && /كهرب/.test(b.name))) h += `<div class="card"><h3>⚡ عداد الكهرباء</h3><label class="switch"><input type="checkbox" data-act="meterOn" ${s.meterOn !== false ? 'checked' : ''}> <span>عداد كارت (بشحنه) — اعرض الرصيد وأشحن بكام في الرئيسية</span></label></div>`;
   h += `<div class="card"><h3>🏷️ تصنيفات المصروف <button class="btn sm dark" data-act="catForm">+ إضافة</button></h3>
     <div class="chips" style="flex-wrap:wrap">${S.cats.map(c => `<button class="chip" data-act="catForm" data-id="${c.id}">${c.icon} ${esc(c.name)}</button>`).join('')}</div></div>`;
   h += `<div class="card"><h3>👛 المحافظ <button class="btn sm dark" data-act="walletForm">+ محفظة</button></h3>
@@ -4475,17 +4552,20 @@ function billForm(id){
     save(); toast('اتحفظ');
   });
 }
-function payBill(id){
+function payBill(id, meter){
   const b = byId(S.bills, id);
+  const isMeter = meter || (meterBill() && meterBill().id === id);
   // الدفعة دي بتاعة أقرب ميعاد ما اتدفعش — ولو الشهر ده اتدفع، يبقى الشهر الجاي (دفعت/جددت بدري). وتقدر تختار اللي بعده
-  const p1 = billNextP(b) || periodOf(todayS()), p2 = billNextP(b, addMonths(p1, 1)), cur = periodOf(todayS());
+  // عداد الكارت بتشحنه كذا مرة في الشهر — كل شحنة بتاعة الشهر ده
+  const p1 = isMeter ? periodOf(todayS()) : (billNextP(b) || periodOf(todayS())), p2 = isMeter ? null : billNextP(b, addMonths(p1, 1)), cur = periodOf(todayS());
   const lbl = p_ => { const d = billDueIn(b, p_); return `${dayLabel(d)} ${pd(d).getFullYear()}${pKey(p_) > pKey(cur) ? ' — بدري' : ''}`; };
   NEXT_WALLET = {label:'دفعت من'};
   openSheet('دفعت ' + b.name, `<label class="fld"><span>دي دفعة ميعاد</span><select name="forp">${[p1, p2].filter(Boolean).map((p_, i) => `<option value="${pKey(p_)}" ${i === 0 ? 'selected' : ''}>${lbl(p_)}</option>`).join('')}</select></label>${Fd.num('amount', 'المبلغ اللي اتدفع', b.amount, 'autofocus', 'لو الفاتورة جت مختلفة (كهربا مثلًا) اكتب الرقم الحقيقي.')}${Fd.date('date', 'التاريخ', defaultDate())}${Fd.text('note', 'ملاحظة', '')}${Fd.foot('سجّل الدفع')}`, v => {
     const a = num(v.amount); if(!need(a > 0, 'اكتب المبلغ')) return false;
     const date = v.date || todayS(), fp = v.forp && v.forp !== pKey(periodOf(date)) ? v.forp : undefined;
-    S.tx.push({id:uid(), ts:Date.now(), type:'bill', billId:id, amount:a, note:v.note.trim(), date, forP:fp});
+    S.tx.push({id:uid(), ts:Date.now(), type:'bill', billId:id, amount:a, note:v.note.trim(), date, forP:isMeter ? undefined : fp});
     save(); toast('اتسجّل ✔');
+    if(isMeter) setTimeout(() => meterForm(true), 60);
   });
 }
 
@@ -5231,6 +5311,11 @@ const ACT = {
     if(amt >= 100) setTimeout(() => allocateExtra(amt, todayS()), 60);
   },
   fcDays:(d) => { S.settings.fcDays = +d.v; save(); },
+  meterForm:() => meterForm(),
+  meterTop:() => { const b = meterBill(); if(b) payBill(b.id, true); },
+  meterOff:() => { if(confirm('تخفي كارت عداد الكهرباء؟ (ترجّعه من الإعدادات)')){ S.settings.meterOn = false; save(); } },
+  meterBillFix:() => { const m = meterInfo(); if(m && m.rate.v > 0){ m.b.amount = Math.round(m.rate.v * 30 / 5) * 5; save(); toast('فاتورة الكهربا في الخطة بقت ' + fmt(m.b.amount)); } },
+  delMeter:(d) => { if(!confirm('تمسح القراءة دي؟')) return; S.meter = (S.meter || []).filter(x => x.id !== d.id); closeSheet(); save(); meterForm(); },
   fcCat:(d) => { const m = Object.assign({}, fcCatsNow()); m[d.id] = !fcOn(d.id); S.settings.fcCats = {p:fcKey(), v:m}; save(); },
   fcReset:() => { delete S.settings.fcCats; delete S.settings.fcAmt; save(); },
   emergencyGoal:(d) => { TAB = 'goals'; render(); const dl = addMonths(periodOf(todayS()), 12); goalForm(null, {name:'صندوق الطوارئ', icon:'🛟', target:+d.t, deadline:dl.y + '-' + pad(dl.m + 1), kind:'emergency'}); },
@@ -5637,6 +5722,7 @@ document.addEventListener('change', e => {
   if(el.hasAttribute('data-junit')){ jardUnitChanged(el, el.dataset.prev || (el.value === 'pack' ? 'base' : 'pack')); if(el.closest('#jardForm')) jardDraftSave(); return; }
   if(el.dataset.act === 'cycleDay'){ setCycleDay(+el.value); save(); toast('اتغيّر بداية الشهر'); }
   if(el.dataset.act === 'fcRecv'){ S.settings.fcRecv = el.checked; save(); return; }
+  if(el.dataset.act === 'meterOn'){ S.settings.meterOn = el.checked; save(); return; }
   if(el.dataset.fcamt){ const v = el.value.trim(), A = Object.assign({}, fcAmts()); if(v === '') delete A[el.dataset.fcamt]; else { A[el.dataset.fcamt] = Math.max(0, num(v)); if(!fcOn(el.dataset.fcamt)) S.settings.fcCats = {p:fcKey(), v:Object.assign({}, fcCatsNow(), {[el.dataset.fcamt]:true})}; } S.settings.fcAmt = {p:fcKey(), v:A}; save(); return; }
   if(el.dataset.act === 'rollDebts'){ const g = byId(S.goals, el.dataset.id); if(g){ g.rollDebts = el.checked; save(); } }
 });
@@ -5747,7 +5833,7 @@ async function api(method, payload){
    ٣) لو فيه تعديلات هنا ونسخة أحدث هناك (أو الجهاز ده فاضي/أصغر بكتير) بندمج الاتنين
       بدل ما نختار واحدة — ومفيش حاجة بتضيع. اللي اتمسح بإيدك بيتسجل (tomb) فما يرجعش. */
 let SYNC_READY = false;
-const MERGE_KEYS = ['tx', 'counts', 'cashCounts', 'items', 'dues', 'recvs', 'goals', 'debts', 'bills', 'incomes', 'cats', 'wallets', 'shopExtra'];
+const MERGE_KEYS = ['tx', 'counts', 'cashCounts', 'items', 'dues', 'recvs', 'goals', 'debts', 'bills', 'incomes', 'cats', 'wallets', 'shopExtra', 'meter'];
 /* حجم البيانات الحقيقية (كل الأنواع، من غير الحاجات الافتراضية زي محفظة الكاش والتصنيفات) */
 const dataSize = st => { const f = fresh(); return sum(MERGE_KEYS, k => Math.max(0, (st[k] || []).length - (f[k] || []).length)); };
 /* علامة المسح: "id|وقت المسح" — العلامات القديمة من غير وقت بتمسح دايمًا.
