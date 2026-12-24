@@ -2013,10 +2013,11 @@ await test('عداد الكهرباء: المعدل من القراءات وال
     save(); ACT.tab({ tab: 'home' });
     const m = meterInfo();   // استهلاك (100 + 200 − 60) ÷ 8 = 30 في اليوم · دلوقتي 60 − 30×2 = 0
     return { rate: Math.round(m.rate.v), est: Math.round(m.est), need: m.needR, card: /اشحن بحوالي/.test($('[data-l="meter"]').innerText),
-      ev: forecast(5).pts.some(x => x.ev.some(e => /شحن/.test(e.n))) };
+      ev: forecast(5).pts.some(x => x.ev.some(e => /شحن/.test(e.n))),
+      plan: Math.round(summary(periodOf(todayS())).billLines.find(l => l.b.id === 'el').planned), next: Math.round(summary(addMonths(periodOf(todayS()), 1)).billLines.find(l => l.b.id === 'el').planned) };
   });
-  // من النهاردة 10 الصبح لآخر يوم 31 أكتوبر = 22.58 يوم × 30 = 677 → 680
-  assert.deepEqual(r, { rate: 30, est: 0, need: 680, card: true, ev: true });
+  // من النهاردة 10 الصبح لآخر يوم 31 أكتوبر = 22.58 يوم × 30 = 677 → 680 · الخطة: شحنت 200 + 677 · نوفمبر 30 × 30
+  assert.deepEqual(r, { rate: 30, est: 0, need: 680, card: true, ev: true, plan: 877, next: 900 });
   await ev(page, () => ACT.meterTop()); await fill(page, 'amount', '700'); await submit(page); await page.waitForTimeout(300);
   assert.equal(await ev(page, () => !!$('#sheetBody [name="bal"]')), true);   // بعد الشحن بيسأل عن الرصيد
 });
