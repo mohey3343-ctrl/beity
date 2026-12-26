@@ -2022,6 +2022,23 @@ await test('عداد الكهرباء: المعدل من القراءات وال
   assert.equal(await ev(page, () => !!$('#sheetBody [name="bal"]')), true);   // بعد الشحن بيسأل عن الرصيد
 });
 
+await test('مقارنة الأسعار الشهرية: متوسط السعر كل شهر، الفرق، سلة الشهر، والترتيب', async page => {
+  const r = await ev(page, () => {
+    S.items.push({ id: 'r', name: 'رز', group: 'تموين', base: 'KG', price: 30 }, { id: 'z', name: 'زيت', group: 'تموين', base: 'L', pu: 'زجاجة', pf: 0.8, price: 80 });
+    S.tx.push({ id: 'a', ts: 1, type: 'exp', cat: 'house', itemId: 'r', qty: 5, amount: 150, date: '2026-09-05' },
+      { id: 'b', ts: 2, type: 'exp', cat: 'house', itemId: 'r', qty: 2, amount: 70, date: '2026-10-02' }, { id: 'c', ts: 3, type: 'exp', cat: 'house', itemId: 'r', qty: 2, amount: 74, date: '2026-10-05' },
+      { id: 'd', ts: 4, type: 'exp', cat: 'house', itemId: 'z', qty: 1.6, amount: 160, date: '2026-09-10' }, { id: 'e', ts: 5, type: 'exp', cat: 'house', itemId: 'z', qty: 0.8, amount: 76, date: '2026-10-03' });
+    S.settings.itemView = 'prices'; save(); ACT.tab({ tab: 'stock' }); ACT.sub({ k: 'stock', v: 'items' });
+    const P = [periodOf('2026-08-15'), periodOf('2026-09-15'), periodOf('2026-10-05')], rows = priceRows(P), R = id => rows.find(x => x.it.id === id);
+    const bk = basketIdx(rows, 1, 2);
+    const names = () => [...document.querySelectorAll('.ptbl-r[data-id]')].map(x => x.dataset.id);
+    const first = names(); ACT.ptblSort({ v: 'chg' }); const second = names();
+    return { rz: Math.round(R('r').m[2].p), rzChg: Math.round(R('r').chg), zt: R('z').m[2].p, ztChg: Math.round(R('z').chg), bk: Math.round(bk.pct * 10) / 10, first, second };
+  });
+  // رز أكتوبر (70 + 74) ÷ 4 = 36 مقابل 30 → +20% · زيت 76 للزجاجة مقابل 80 → −5% · السلة: 220 مدفوعة بدل 120 + 80 = 200 → +10%
+  assert.deepEqual(r, { rz: 36, rzChg: 20, zt: 76, ztChg: -5, bk: 10, first: ['r', 'z'], second: ['z', 'r'] });
+});
+
 await test('الحسابات المتخزنة مؤقتًا بتتحدّث بعد أي تسجيل', async page => {
   const a = await ev(page, () => summary(VIEW).varSpent);
   await page.click('.fab'); await fill(page, 'amount', '70'); await submit(page);
