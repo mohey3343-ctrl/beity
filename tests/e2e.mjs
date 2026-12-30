@@ -2018,6 +2018,16 @@ await test('عداد الكهرباء: المعدل من القراءات وال
   });
   // من النهاردة 10 الصبح لآخر يوم 31 أكتوبر = 22.58 يوم × 30 = 677 → 680 · الخطة: شحنت 200 + 677 · نوفمبر 30 × 30
   assert.deepEqual(r, { rate: 30, est: 0, need: 680, card: true, ev: true, plan: 877, next: 900 });
+  // الرصيد أكتر من الشهر: لسه تشحن صفر، والشهر الجاي = الشهر كله ناقص اللي هيفضل
+  const r2 = await ev(page, () => {
+    S.tx = S.tx.filter(t => !(t.billId === 'el' && t.id !== 't'));   // نشيل شحنة الـ700 اللي فوق
+    S.tx.push({ id: 't2', ts: Date.now(), type: 'bill', billId: 'el', amount: 1000, date: todayS() }); save(); EPOCH++;   // شحن 1000 (المعدل زي ما هو 30)
+    const L = p => summary(p).billLines.find(l => l.b.id === 'el'), m = meterInfo();
+    ACT.tab({ tab: 'bills' });
+    return { left: Math.round(L(periodOf(todayS())).left), next: Math.round(L(addMonths(periodOf(todayS()), 1)).left), after: Math.round(m.after), ok: /الرصيد يكفي لآخر الشهر/.test($('#view').innerText) };
+  });
+  // 1000 − 30 × 22.58 = 323 هيفضل · نوفمبر 30 × 30 − 323 = 577
+  assert.deepEqual(r2, { left: 0, next: 577, after: 323, ok: true });
   await ev(page, () => ACT.meterTop()); await fill(page, 'amount', '700'); await submit(page); await page.waitForTimeout(300);
   assert.equal(await ev(page, () => !!$('#sheetBody [name="bal"]')), true);   // بعد الشحن بيسأل عن الرصيد
 });

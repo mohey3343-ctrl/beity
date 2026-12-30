@@ -741,7 +741,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-26 · 12:00';
+const APP_VER = '2026-12-30 · 10:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -1638,7 +1638,8 @@ function summaryRaw(p){
     }
     // عداد كارت: الخطة بتتحدّث لوحدها من معدلك — الشهر ده = اللي شحنته + تشحن بكام لآخر الشهر، والشهر الجاي = معدلك × أيامه
     const MI = MI_ && MI_.b.id === b.id ? MI_ : null;
-    if(MI) return {b, paid, paidT, planned:r.end < todayS() ? paid : r.start > todayS() ? MI.rate.v * r.days : paid + MI.need, due, isDue:true, prior:0, paidAdj:paid, meter:true};
+    if(MI){ const left = MI.monthNeed(p);   // لسه هتشحن كام الشهر ده (صفر لو الرصيد مكفّي)
+      return {b, paid, paidT, planned:r.end < todayS() ? paid : paid + left, left, due, isDue:true, prior:0, paidAdj:paid, meter:true}; }
     return {b, paid, paidT, planned:paidT.length ? paid : (b.amount || 0), due, isDue:true, prior:0, paidAdj:paid};
   });
   // دفع ميعاد سداد (مش مربوط بدين) بيتسجّل "bill" بس مكانه سطر المواعيد، مش الالتزامات الثابتة
@@ -2966,9 +2967,13 @@ PAGES.bills = function(){
   o.billLines.slice().sort((a, b) => (a.due || '9') < (b.due || '9') ? -1 : 1).forEach(l => {
     const paid = l.paidT.length > 0, late = !paid && l.isDue && o.isCurrent && l.due < td, per = billEvery(l.b) > 1;
     const np = per && !l.isDue ? billNextP(l.b, addMonths(VIEW, 1)) : null, nd = np && billDueIn(l.b, np);
-    if(l.meter){ h += `<div class="list-item" data-act="billForm" data-id="${l.b.id}"><div class="li-ic">⚡</div><div class="li-main"><div class="li-title">${esc(l.b.name)} <span class="tag blue">عداد كارت</span></div>
-        <div class="li-sub">${l.paid > 0.5 ? `شحنت <span class="num">${fmt(l.paid)}</span>` : 'لسه ما شحنتش'}${l.planned - l.paid > 0.5 ? ` + تشحن لآخر الشهر حوالي <span class="num">${fmt(l.planned - l.paid)}</span>` : ''} — من معدلك</div></div>
-      <div class="li-end"><b class="num">${fmt(l.planned)}</b><div><button class="btn sm" data-act="meterTop">⚡ شحنت</button></div></div></div>`; return; }
+    if(l.meter){ const lf = l.left > 0.5 ? Math.ceil(l.left / 10) * 10 : 0, past = o.r.end < td, fut = o.r.start > td, mi = meterInfo();
+      const sub = past ? `شحنت <span class="num">${fmt(l.paid)}</span> الشهر ده`
+        : fut ? `${lf ? `هتشحن حوالي <span class="num">${fmt(lf)}</span>` : 'الرصيد اللي هيفضل يكفّيه'} — الشهر كله حوالي <span class="num">${fmt(mi.rate.v * o.r.days)}</span>${mi.after > 0.5 && samePeriod(o.p, addMonths(periodOf(td), 1)) ? ` ناقص <span class="num">${fmt(mi.after)}</span> هيفضلوا في العداد` : ''}`
+        : `${lf ? `لسه تشحن حوالي <span class="num">${fmt(lf)}</span> لآخر الشهر` : '✅ الرصيد يكفي لآخر الشهر'}${l.paid > 0.5 ? ` · شحنت <span class="num">${fmt(l.paid)}</span> الشهر ده` : ''}`;
+      h += `<div class="list-item" data-act="billForm" data-id="${l.b.id}"><div class="li-ic">${!past && !lf ? '✅' : '⚡'}</div><div class="li-main"><div class="li-title">${esc(l.b.name)} <span class="tag blue">عداد كارت</span></div>
+        <div class="li-sub">${sub}</div></div>
+      <div class="li-end"><b class="num">${fmt(past ? l.paid : lf)}</b>${past ? '' : `<div><button class="btn sm" data-act="meterTop">⚡ شحنت</button></div>`}</div></div>`; return; }
     h += `<div class="list-item" data-act="billForm" data-id="${l.b.id}"><div class="li-ic">${paid ? '✅' : late ? '⏰' : per && !l.isDue ? '🔁' : '📋'}</div>
       <div class="li-main"><div class="li-title">${esc(l.b.name)}${per ? ` <span class="tag blue">${REPEATS[billEvery(l.b)] || 'كل ' + billEvery(l.b) + ' شهور'}</span>` : ''}</div>
         <div class="li-sub">${per ? (l.isDue ? `ميعادها ${dayLabel(l.due)} · ` : `الجاية ${nd ? dayLabel(nd) : '—'} · `) + (l.isDue && !paid && l.prior > 0.5 ? `منها <span class="num">${fmt(l.prior)}</span> متجنّبة من الشهور اللي فاتت` : `حصة الشهر <b class="num">${fmt(l.share)}</b> من <span class="num">${fmt(l.b.amount)}</span>`) : `يوم ${l.b.dueDay || 1} في الشهر`}${paid ? ' · اتدفع ' + dayLabel(l.paidT[0].date) : late ? ' · <span class="neg">متأخر</span>' : ''}</div></div>
@@ -3588,8 +3593,12 @@ function meterInfo(){
   const est = Math.max(0, last.bal + sum(tops, t => t.amount) - rate.v * since);
   const daysLeft = rate.v > 0 ? est / rate.v : null;
   const need = Math.max(0, rate.v * toEnd - est);
+  const after = est - rate.v * toEnd, nextP = addMonths(periodOf(td), 1);
+  // محتاج تشحن كام في شهر p: الشهر ده = لآخر الشهر · الشهر الجاي = الشهر كله ناقص اللي هيفضل في العداد · بعده = الشهر كله
+  const monthNeed = p => { const r = periodRange(p); if(r.end < td) return 0; if(r.start <= td) return need;
+    return Math.max(0, rate.v * r.days - (samePeriod(p, nextP) ? Math.max(0, after) : 0)); };
   return {b, rate, last, tops, since, est, daysLeft, emptyOn:daysLeft != null ? addDays(td, Math.floor(daysLeft)) : null,
-    toEnd, end, need, needR:need > 0.5 ? Math.ceil(need / 10) * 10 : 0, after:est - rate.v * toEnd, stale:diffDays(last.date, td) >= 5};
+    toEnd, end, need, needR:need > 0.5 ? Math.ceil(need / 10) * 10 : 0, after, monthNeed, stale:diffDays(last.date, td) >= 5};
 }
 function meterHtml(){
   const m = meterInfo(); if(!m) return '';
@@ -3688,7 +3697,7 @@ function forecast(N, withRecv){
       // عداد كارت: الشهر ده = تشحن بكام لآخر الشهر (يوم ما الرصيد يخلص)، والشهور الجاية = معدلك × أيام الشهر
       if(MI && x.id === MI.b.id && MI.rate.v > 0){
         if(isCur){ if(MI.need > 0.5){ const d = at(MI.emptyOn && MI.emptyOn > tom ? MI.emptyOn : tom); if(d <= end) evs.push({date:d, n:'⚡ شحن ' + x.name, a:-MI.need}); } return; }
-        const d = at(dueDateIn(r, x.dueDay || 1)); if(d <= end) evs.push({date:d, n:'⚡ شحن ' + x.name, a:-MI.rate.v * r.days}); return;
+        const d = at(dueDateIn(r, x.dueDay || 1)), a = MI.monthNeed(p); if(d <= end && a > 0.5) evs.push({date:d, n:'⚡ شحن ' + x.name, a:-a}); return;
       }
       const due = billDueIn(x, p); if(!due) return;
       if(billPaidT(x, p).length) return;
