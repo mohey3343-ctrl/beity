@@ -741,7 +741,7 @@
 
 const KEY = 'beity.v1';
 /* نسخة التطبيق — بتتغير مع كل تحديث، وبتظهر في الإعدادات وبعد زرار ↻ عشان تعرف إن التحديث وصل */
-const APP_VER = '2026-12-30 · 10:00';
+const APP_VER = '2027-01-01 · 15:00';
 const SYNCED_KEY = KEY + '::syncedAt';
 const EXPORTED_KEY = KEY + '::exportedAt';
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -1816,7 +1816,7 @@ function renderHero(){
     <div class="hero-pills">
       <span>دخل نزل <b class="num">${fmt(o.incReceived)}</b></span>
       <span>اتصرف <b class="num">${fmt(o.outActual)}</b></span>
-      <span>حر للصرف <b class="num">${fmt(o.free)}</b></span>
+      <span>حر للصرف <b class="num">${fmt(o.free)}</b>${o.isCurrent && o.cashKnown && o.incPending > 0.5 ? `<small style="display:block; font-size:10.5px; opacity:.85">لحد ما ينزل <span class="num">${fmt(o.incPending)}</span></small>` : ''}</span>
       ${totalReserved() > 0 ? `<span>محجوز للمواعيد <b class="num">${fmt(totalReserved())}</b></span>` : ''}
     </div>
     ${o.isCurrent ? needHtml(monthEndNeed()) : ''}
@@ -1955,6 +1955,16 @@ function spendCard(o, id){
     <div class="note">أكتر حاجة بتاخد منك: <b>${esc(top.name)}</b> — <b class="num">${Math.round(top.v / total * 100)}%</b> (<span class="num">${fmt(top.v)}</span> ج). دوس على أي جزء في الدايرة تشوف تفاصيله.</div></div>`;
 }
 
+/* دخل الشهر ده اللي لسه ما نزلش: "حر للصرف" مش بيحسبه (عشان ماتصرفش فلوس لسه مش في إيدك)،
+   بس لازم يبان إنه جاي وهيبقى قد إيه لما ينزل — وإلا الرقم السالب أول الشهر يبان غلط قدام "لآخر الشهر: مكفي" */
+function pendHtml(o){
+  if(!(o.isCurrent && o.cashKnown && o.incPending > 0.5)) return '';
+  const L = o.incLines.filter(l => !l.closed && (l.inc.amount || 0) - l.got > 0.5);
+  const names = L.map(l => `${esc(l.inc.name)} <span class="num">${fmt(l.inc.amount - l.got)}</span>${l.inc.day ? ` (يوم <span class="num">${l.inc.day}</span>)` : ''}`).join(' · ');
+  const after = o.free + o.incPending, days = Math.max(1, o.daysLeft - 1);
+  return `<div class="alert info"><span class="ic">💰</span><span class="tx">لسه مستني <b class="num">${fmt(o.incPending)}</b>${names ? ` — ${names}` : ''}. الأرقام اللي فوق محسوبة <b>من غيره</b> لحد ما ينزل فعلًا.
+    لما ينزل: حر للصرف <b class="num ${after < 0 ? 'neg' : ''}">${fmt(after)}</b>${after > 0 ? ` — يعني حوالي <b class="num">${fmt(after / days)}</b> في اليوم` : ''}. سجّله أول ما يوصل.</span></div>`;
+}
 /* ===================== الرئيسية ===================== */
 PAGES.home = function(){
   const o = summary(VIEW);
@@ -1979,7 +1989,8 @@ PAGES.home = function(){
       </div>
       ${weekHtml(o)}
       ${o.todayLeft < 0 && o.perDay > 0 ? `<div class="alert warn"><span class="ic">✋</span><span class="tx">عديت مصروف النهاردة بـ <b class="num">${fmt(-o.todayLeft)}</b> — المسموح للأيام الجاية هيقل لوحده.</span></div>` : ''}
-      ${o.perDay <= 0 && (o.income > 0) ? `<div class="alert bad"><span class="ic">⚠️</span><span class="tx">ميزانية المصروف اليومي خلصت للشهر ده. أي صرف زيادة هيطلع من التحويش أو الالتزامات.</span></div>` : ''}
+      ${pendHtml(o)}
+      ${o.perDay <= 0 && (o.income > 0) && !(o.cashKnown && o.free + o.incPending > 0) ? `<div class="alert bad"><span class="ic">⚠️</span><span class="tx">ميزانية المصروف اليومي خلصت للشهر ده. أي صرف زيادة هيطلع من التحويش أو الالتزامات.</span></div>` : ''}
       <button class="btn primary block" data-act="quickAdd">+ سجّل مصروف</button>
     </div>`;
   }
